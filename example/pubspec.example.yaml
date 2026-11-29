@@ -1,0 +1,8 @@
+flutter:
+  uses-material-design: true
+
+flutter_install:
+  appName: my_app
+  icon: assets/icon.png
+  installFolderName: my_app
+  installPath: ~/.local/share/my_app

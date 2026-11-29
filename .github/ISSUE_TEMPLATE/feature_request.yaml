@@ -1,0 +1,14 @@
+name: Feature request
+description: Request a feature
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      required: true
