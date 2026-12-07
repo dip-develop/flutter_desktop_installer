@@ -7,3 +7,7 @@ build/
 *.iml
 .DS_Store
 .dart_tool/package_config.json
+
+# Lock files (generated)
+pubspec.lock
+.pub/
