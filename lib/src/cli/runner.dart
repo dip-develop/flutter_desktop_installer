@@ -13,12 +13,13 @@ import '../version.dart';
 
 /// The CLI runner for flutter_desktop_installer.
 ///
-/// Subcommands are wired for Linux; other platforms print "Linux-only for now"
-/// and return 69. Output goes through the injected [stdout]/[stderr] sinks
-/// (defaults to the real stdout/stderr) so tests can capture output.
-/// [processRunner], [installerFactory] and [hostPlatform] are injectable for
-/// testing; [hostPlatform] defaults to the detected host platform, so
-/// production behavior is unchanged.
+/// Subcommands are wired for Linux and macOS; other platforms print a
+/// "not supported yet" message naming the platform and return 69. Output
+/// goes through the injected [stdout]/[stderr] sinks (defaults to the real
+/// stdout/stderr) so tests can capture output. [processRunner],
+/// [installerFactory] and [hostPlatform] are injectable for testing;
+/// [hostPlatform] defaults to the detected host platform, so production
+/// behavior is unchanged.
 ///
 /// Exit codes: 0 success; 64 usage/discovery error; 69 unsupported platform;
 /// 70 unexpected/build/install failure.
@@ -27,13 +28,13 @@ class CliRunner extends CommandRunner<int> {
     StringSink? stdout,
     StringSink? stderr,
     ProcessRunner? processRunner,
-    LinuxInstaller Function(String appName)? installerFactory,
+    DesktopInstaller Function(String appName)? installerFactory,
     PlatformKind? hostPlatform,
   })  : _stdout = stdout ?? defaultStdout(),
         _stderr = stderr ?? defaultStderr(),
         _processRunner = processRunner ?? defaultRunner,
         _installerFactory =
-            installerFactory ?? ((appName) => LinuxInstaller(appName: appName)),
+            installerFactory ?? _defaultInstallerFactory(hostPlatform),
         _hostPlatform = hostPlatform,
         super(
           'flutter_desktop_installer',
@@ -71,7 +72,31 @@ class CliRunner extends CommandRunner<int> {
   final StringSink _stdout;
   final StringSink _stderr;
   final ProcessRunner _processRunner;
-  final LinuxInstaller Function(String appName) _installerFactory;
+  final DesktopInstaller Function(String appName) _installerFactory;
+
+  /// Default installer factory for [hostPlatform]: builds the backend for
+  /// the injected platform, or detects it at call time (null) — after the
+  /// platform gate passed, so an unsupported host never gets here in
+  /// practice.
+  static DesktopInstaller Function(String appName) _defaultInstallerFactory(
+      PlatformKind? hostPlatform) {
+    return (appName) {
+      final kind = hostPlatform ?? PlatformKind.current();
+      return _installerFor(kind, appName);
+    };
+  }
+
+  /// Builds the installer backend for [kind].
+  static DesktopInstaller _installerFor(PlatformKind kind, String appName) {
+    switch (kind) {
+      case PlatformKind.linux:
+        return LinuxInstaller(appName: appName);
+      case PlatformKind.macos:
+        return MacOSInstaller(appName: appName);
+      case PlatformKind.windows:
+        return WindowsInstaller();
+    }
+  }
 
   /// Injected host platform override; null means detect via
   /// [PlatformKind.current] at command time.
@@ -116,9 +141,9 @@ class CliRunner extends CommandRunner<int> {
   }
 }
 
-/// Base class for Linux-only subcommands.
-abstract class _LinuxCommand extends Command<int> {
-  _LinuxCommand(this._name, this._description, this._stdout, this._stderr,
+/// Base class for subcommands gated on the host platform.
+abstract class _SupportedCommand extends Command<int> {
+  _SupportedCommand(this._name, this._description, this._stdout, this._stderr,
       this._hostPlatform);
 
   final String _name;
@@ -133,26 +158,30 @@ abstract class _LinuxCommand extends Command<int> {
   @override
   String get description => _description;
 
-  /// Returns 69-coded result when not on Linux; null otherwise.
+  /// Returns the host platform when it is supported (Linux or macOS);
+  /// otherwise prints a message naming the platform and returns null — the
+  /// caller should return 69.
   ///
   /// An unrecognized host OS (PlatformKind.current() throws) is also treated
-  /// as unsupported: prints "unsupported platform" and returns 69.
-  int? _requireLinux() {
+  /// as unsupported: prints "unsupported platform".
+  PlatformKind? _requireSupported() {
     try {
       final kind = _hostPlatform ?? PlatformKind.current();
-      if (kind != PlatformKind.linux) {
-        _stderr.writeln('Linux-only for now');
-        return 69;
+      switch (kind) {
+        case PlatformKind.linux:
+        case PlatformKind.macos:
+          return kind;
+        case PlatformKind.windows:
+          _stderr.writeln('Windows is not supported yet');
       }
     } catch (_) {
       _stderr.writeln('unsupported platform');
-      return 69;
     }
     return null;
   }
 }
 
-class _DoctorCommand extends _LinuxCommand {
+class _DoctorCommand extends _SupportedCommand {
   _DoctorCommand(StringSink stdout, StringSink stderr, this._runner,
       PlatformKind? hostPlatform)
       : super('doctor', 'Check prerequisites.', stdout, stderr, hostPlatform);
@@ -161,9 +190,9 @@ class _DoctorCommand extends _LinuxCommand {
 
   @override
   FutureOr<int> run() async {
-    final gate = _requireLinux();
-    if (gate != null) return gate;
-    final report = await Doctor(runner: _runner).run();
+    final platform = _requireSupported();
+    if (platform == null) return 69;
+    final report = await Doctor(runner: _runner).run(platform: platform);
     for (final check in report.checks) {
       _stdout.writeln(
           '${check.name}: ${check.ok ? 'ok' : 'FAIL'} - ${check.detail}');
@@ -172,14 +201,14 @@ class _DoctorCommand extends _LinuxCommand {
   }
 }
 
-class _InfoCommand extends _LinuxCommand {
+class _InfoCommand extends _SupportedCommand {
   _InfoCommand(StringSink stdout, StringSink stderr, PlatformKind? hostPlatform)
       : super('info', 'Show project info.', stdout, stderr, hostPlatform);
 
   @override
   FutureOr<int> run() async {
-    final gate = _requireLinux();
-    if (gate != null) return gate;
+    final platform = _requireSupported();
+    if (platform == null) return 69;
     final project = FlutterProject.find();
     if (project == null) {
       _stderr.writeln(
@@ -189,7 +218,7 @@ class _InfoCommand extends _LinuxCommand {
     final cfg = project.config;
     _stdout.writeln('App name: ${project.appName}');
     _stdout.writeln('Path: ${project.path.path}');
-    _stdout.writeln('Platform: ${PlatformKind.current().name}');
+    _stdout.writeln('Platform: ${platform.name}');
     _stdout.writeln('Config: appName=${cfg.appName ?? '(default)'}, '
         'icon=${cfg.icon ?? '(none)'}, dest=${cfg.dest ?? '(none)'}, '
         'installFolderName=${cfg.installFolderName ?? '(none)'}, '
@@ -198,7 +227,7 @@ class _InfoCommand extends _LinuxCommand {
   }
 }
 
-class _InstallCommand extends _LinuxCommand {
+class _InstallCommand extends _SupportedCommand {
   _InstallCommand(
     StringSink stdout,
     StringSink stderr,
@@ -215,20 +244,19 @@ class _InstallCommand extends _LinuxCommand {
 
   final bool update;
   final ProcessRunner _runner;
-  final LinuxInstaller Function(String appName) _installerFactory;
+  final DesktopInstaller Function(String appName) _installerFactory;
 
   @override
   FutureOr<int> run() async {
-    final gate = _requireLinux();
-    if (gate != null) return gate;
+    final platform = _requireSupported();
+    if (platform == null) return 69;
     final project = FlutterProject.find();
     if (project == null) {
       _stderr.writeln(
           'Error: no Flutter project found (pubspec.yaml with a flutter: section)');
       return 64;
     }
-    final result =
-        await AppBuilder(runner: _runner).build(project, PlatformKind.linux);
+    final result = await AppBuilder(runner: _runner).build(project, platform);
     if (!result.success) {
       _stderr.writeln('Error: flutter build failed');
       if (result.stderr.isNotEmpty) _stderr.writeln(result.stderr);
@@ -236,12 +264,16 @@ class _InstallCommand extends _LinuxCommand {
     }
     final config = project.config;
     // Shared resolution so install/uninstall agree:
-    // installPath > dest > installFolderName > default for dest; the
-    // launcher dir comes from the installer (XDG default, injectable).
-    final destDir = config.resolveDest(appName: project.appName);
+    // installPath > dest > installFolderName > platform default; the
+    // launcher dir comes from the installer when it has one (Linux XDG
+    // default, injectable); macOS has no launcher concept (null).
+    final destDir =
+        config.resolveDest(appName: project.appName, platform: platform);
     final installer = _installerFactory(project.appName);
-    final launcherDir = installer.defaultLauncherDir.path;
-    final launcherName = '${project.appName}.desktop';
+    final linuxInstaller = installer is LinuxInstaller ? installer : null;
+    final launcherDir = linuxInstaller?.defaultLauncherDir.path;
+    final launcherName =
+        linuxInstaller != null ? '${project.appName}.desktop' : null;
 
     try {
       final installResult = await installer.install(InstallInput(
@@ -256,7 +288,10 @@ class _InstallCommand extends _LinuxCommand {
       _stdout.writeln(installResult.wasUpdated
           ? 'Updated ${project.appName} to ${installResult.destDir}'
           : 'Installed ${project.appName} to ${installResult.destDir}');
-      _stdout.writeln('Launcher: ${installResult.launcherPath}');
+      final launcherPath = installResult.launcherPath;
+      if (launcherPath != null) {
+        _stdout.writeln('Launcher: $launcherPath');
+      }
       return 0;
     } catch (error) {
       _stderr.writeln('Error: install failed: $error');
@@ -265,7 +300,7 @@ class _InstallCommand extends _LinuxCommand {
   }
 }
 
-class _UninstallCommand extends _LinuxCommand {
+class _UninstallCommand extends _SupportedCommand {
   _UninstallCommand(
     StringSink stdout,
     StringSink stderr,
@@ -273,12 +308,12 @@ class _UninstallCommand extends _LinuxCommand {
     PlatformKind? hostPlatform,
   ) : super('uninstall', 'Uninstall the app.', stdout, stderr, hostPlatform);
 
-  final LinuxInstaller Function(String appName) _installerFactory;
+  final DesktopInstaller Function(String appName) _installerFactory;
 
   @override
   FutureOr<int> run() async {
-    final gate = _requireLinux();
-    if (gate != null) return gate;
+    final platform = _requireSupported();
+    if (platform == null) return 69;
     final project = FlutterProject.find();
     if (project == null) {
       _stderr.writeln(
@@ -287,16 +322,11 @@ class _UninstallCommand extends _LinuxCommand {
     }
     final config = project.config;
     // Same shared resolution as install, so uninstall finds what install wrote.
-    final destDir = config.resolveDest(appName: project.appName);
+    final destDir =
+        config.resolveDest(appName: project.appName, platform: platform);
     final installer = _installerFactory(project.appName);
-    final launcherDir = installer.defaultLauncherDir.path;
-    final launcherName = '${project.appName}.desktop';
     try {
-      await installer.uninstall(
-        destDir: destDir,
-        launcherDir: launcherDir,
-        launcherName: launcherName,
-      );
+      await installer.uninstall(destDir: destDir);
       _stdout.writeln('Uninstalled ${project.appName}');
       return 0;
     } catch (error) {

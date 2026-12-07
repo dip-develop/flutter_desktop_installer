@@ -1,4 +1,5 @@
 import 'package:flutter_desktop_installer/src/config/schema.dart';
+import 'package:flutter_desktop_installer/src/host/platform.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -37,6 +38,39 @@ void main() {
         installFolderName: 'MyApp',
       );
       expect(cfg.resolveDest(homeDir: home, appName: 'myapp'), '/opt/full');
+    });
+
+    test('macos default: \$HOME/Applications/<appName> (no .app suffix)', () {
+      const cfg = FlutterInstallConfig();
+      expect(
+          p.equals(
+              '/home/tester/Applications/myapp',
+              cfg.resolveDest(
+                  homeDir: home,
+                  appName: 'myapp',
+                  platform: PlatformKind.macos)),
+          isTrue);
+    });
+
+    test('macos: installPath/dest still win over the platform default', () {
+      const cfg = FlutterInstallConfig(installPath: '/opt/full');
+      expect(
+          cfg.resolveDest(
+              homeDir: home, appName: 'myapp', platform: PlatformKind.macos),
+          '/opt/full');
+      const cfg2 = FlutterInstallConfig(dest: '/opt/dest');
+      expect(
+          cfg2.resolveDest(
+              homeDir: home, appName: 'myapp', platform: PlatformKind.macos),
+          '/opt/dest');
+    });
+
+    test('platform defaults to linux', () {
+      const cfg = FlutterInstallConfig();
+      expect(
+          p.equals('/home/tester/.local/share/myapp',
+              cfg.resolveDest(homeDir: home, appName: 'myapp')),
+          isTrue);
     });
   });
 

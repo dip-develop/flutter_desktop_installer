@@ -2,7 +2,9 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../prerequisites/doctor.dart' show ProcessRunner, defaultRunner;
 import '../reporting/logger.dart';
+import 'copy.dart';
 
 /// Inputs for installing a bundle locally.
 class InstallInput {
@@ -22,11 +24,13 @@ class InstallInput {
   /// Destination directory for the installed bundle.
   final String destDir;
 
-  /// Directory where the `.desktop` launcher is written.
-  final String launcherDir;
+  /// Directory where the `.desktop` launcher is written. Linux installs
+  /// require it; macOS installs ignore it (pass null).
+  final String? launcherDir;
 
-  /// Launcher file name, e.g. `<appName>.desktop`.
-  final String launcherName;
+  /// Launcher file name, e.g. `<appName>.desktop`. Linux installs require
+  /// it; macOS installs ignore it (pass null).
+  final String? launcherName;
 
   /// Creates an [InstallInput].
   InstallInput({
@@ -35,8 +39,8 @@ class InstallInput {
     this.binaryName,
     this.icon,
     required this.destDir,
-    required this.launcherDir,
-    required this.launcherName,
+    this.launcherDir,
+    this.launcherName,
   });
 }
 
@@ -45,8 +49,8 @@ class InstallResult {
   /// Final destination directory of the installed bundle.
   final String destDir;
 
-  /// Path to the written `.desktop` launcher file.
-  final String launcherPath;
+  /// Path to the written `.desktop` launcher file (Linux; null elsewhere).
+  final String? launcherPath;
 
   /// Whether the destination already existed before install (i.e. an update).
   final bool wasUpdated;
@@ -54,7 +58,7 @@ class InstallResult {
   /// Creates an [InstallResult].
   InstallResult({
     required this.destDir,
-    required this.launcherPath,
+    this.launcherPath,
     required this.wasUpdated,
   });
 }
@@ -67,8 +71,10 @@ abstract class DesktopInstaller {
   /// Installs the bundle into the local location.
   Future<InstallResult> install(InstallInput input);
 
-  /// Removes the local install.
-  Future<void> uninstall();
+  /// Removes the local install. [destDir] overrides the destination resolved
+  /// at install time (or the platform default) — the CLI passes the same
+  /// destination that [install] used so both always agree.
+  Future<void> uninstall({String? destDir});
 }
 
 /// Linux installer backend (XDG layout).
@@ -110,75 +116,6 @@ class LinuxInstaller implements DesktopInstaller {
   /// Destination directory used for default installs: `<shareDir>/<appName>`.
   Directory get _defaultDestDir => Directory('${shareDir.path}/$appName');
 
-  Future<void> _copyDirectory(Directory source, Directory dest) async {
-    if (!dest.existsSync()) {
-      dest.createSync(recursive: true);
-    }
-    // followLinks: false so symlinks are copied as symlinks, not traversed.
-    for (final entity in source.listSync(recursive: true, followLinks: false)) {
-      final relative = p.relative(entity.path, from: source.path);
-      final target = p.join(dest.path, relative);
-      if (entity is Link) {
-        // Recreate the symlink pointing at the same target.
-        Link(target).createSync(entity.targetSync(), recursive: true);
-      } else if (entity is Directory) {
-        Directory(target).createSync(recursive: true);
-      } else if (entity is File) {
-        final parent = Directory(p.dirname(target));
-        if (!parent.existsSync()) {
-          parent.createSync(recursive: true);
-        }
-        await entity.copy(target);
-      }
-    }
-  }
-
-  /// Rejects paths that are dangerous to copy over or delete: empty, `/`,
-  /// `$HOME`, the current working directory, or (on Windows) a drive root
-  /// such as `C:\`.
-  static void _guardDestPath(String path) {
-    final trimmed = path.trim();
-    if (trimmed.isEmpty) {
-      throw ArgumentError('refusing to use empty destination path');
-    }
-    final resolved = p.normalize(p.absolute(trimmed));
-    final home = Platform.environment['HOME'];
-    final dangerous = <String>{
-      '/',
-      if (home != null && home.trim().isNotEmpty)
-        p.normalize(p.absolute(home.trim())),
-      p.normalize(p.absolute(Directory.current.path)),
-    };
-    if (Platform.isWindows) {
-      // Drive roots (C:\, D:\, ...) are as dangerous as POSIX `/`.
-      for (var code = 0x41; code <= 0x5A; code++) {
-        dangerous.add(p.normalize('${String.fromCharCode(code)}:\\'));
-      }
-    }
-    if (dangerous.contains(resolved)) {
-      throw ArgumentError('refusing to use dangerous destination: $path');
-    }
-  }
-
-  /// Removes leftover `<dest>.staging-*`/`<dest>.previous-*` directories in
-  /// the destination's parent (best-effort; warns on failure).
-  Future<void> _purgeStaleDirs(String destDir) async {
-    final parent = Directory(p.dirname(p.normalize(p.absolute(destDir))));
-    if (!parent.existsSync()) return;
-    for (final entity in parent.listSync()) {
-      if (entity is! Directory) continue;
-      final base = p.basename(entity.path);
-      if (!base.contains('.staging-') && !base.contains('.previous-')) {
-        continue;
-      }
-      try {
-        await entity.delete(recursive: true);
-      } catch (e) {
-        _logger.warning('Failed to purge stale directory ${entity.path}: $e');
-      }
-    }
-  }
-
   @override
   Future<bool> isInstalled({
     String? destDir,
@@ -188,10 +125,10 @@ class LinuxInstaller implements DesktopInstaller {
     final input = _lastInput;
     final resolvedDest =
         destDir ?? (input != null ? input.destDir : _defaultDestDir.path);
-    final resolvedLauncherDir = launcherDir ??
-        (input != null ? input.launcherDir : defaultLauncherDir.path);
-    final resolvedLauncherName = launcherName ??
-        (input != null ? input.launcherName : '$appName.desktop');
+    final resolvedLauncherDir =
+        launcherDir ?? (input?.launcherDir ?? defaultLauncherDir.path);
+    final resolvedLauncherName =
+        launcherName ?? (input?.launcherName ?? '$appName.desktop');
     final dest = await Directory(resolvedDest).exists();
     final launcher =
         await File('$resolvedLauncherDir/$resolvedLauncherName').exists();
@@ -200,32 +137,30 @@ class LinuxInstaller implements DesktopInstaller {
 
   @override
   Future<InstallResult> install(InstallInput input) async {
-    _guardDestPath(input.destDir);
-    final dest = Directory(input.destDir);
-    final wasUpdated = await dest.exists();
-    _logger.info('Installing ${input.appName} into ${input.destDir}');
-    await _purgeStaleDirs(input.destDir);
-
-    // Copy into a sibling staging directory first: the existing install is
-    // only replaced once the copy has fully succeeded, so a failed copy
-    // never destroys a working install.
-    final token = '$pid-${DateTime.now().microsecondsSinceEpoch}';
-    final staging = Directory('${input.destDir}.staging-$token');
-    final launcherFile = File('${input.launcherDir}/${input.launcherName}');
-    if (staging.existsSync()) {
-      await staging.delete(recursive: true);
+    final launcherDir = input.launcherDir;
+    final launcherName = input.launcherName;
+    if (launcherDir == null || launcherName == null) {
+      throw ArgumentError(
+          'Linux install requires launcherDir and launcherName');
     }
-    try {
-      await _copyDirectory(Directory(input.bundlePath), staging);
+    guardDestPath(input.destDir);
+    final wasUpdated = await Directory(input.destDir).exists();
+    _logger.info('Installing ${input.appName} into ${input.destDir}');
 
-      final launcherDir = Directory(input.launcherDir);
-      if (!launcherDir.existsSync()) {
-        launcherDir.createSync(recursive: true);
-      }
-      final icon = _quote(input.icon ?? input.appName);
-      final binaryName = input.binaryName ?? input.appName;
-      final exec = _quote('${input.destDir}/$binaryName');
-      await launcherFile.writeAsString('''
+    final launcherFile = File('$launcherDir/$launcherName');
+    await stageAndSwap(
+      bundlePath: input.bundlePath,
+      destDir: input.destDir,
+      logger: _logger,
+      finalize: (stagingPath) async {
+        final dir = Directory(launcherDir);
+        if (!dir.existsSync()) {
+          dir.createSync(recursive: true);
+        }
+        final icon = _quote(input.icon ?? input.appName);
+        final binaryName = input.binaryName ?? input.appName;
+        final exec = _quote('${input.destDir}/$binaryName');
+        await launcherFile.writeAsString('''
 [Desktop Entry]
 Type=Application
 Name=${_quote(input.appName)}
@@ -233,61 +168,21 @@ Exec=$exec
 Icon=$icon
 Categories=Utility;
 ''');
-      // .desktop launchers must be executable to be picked up by some
-      // desktop environments (dart:io has no chmod API; best-effort).
-      try {
-        await Process.run('chmod', ['+x', launcherFile.path]);
-      } catch (e) {
-        _logger.warning('Failed to mark launcher executable: $e');
-      }
-
-      // Swap: move the old dest aside, put staging in place. Only a failed
-      // rename is rolled back; removing the old copy afterwards is
-      // best-effort (a failure there must not break a good install).
-      Directory? previous;
-      if (dest.existsSync()) {
-        previous = Directory('${input.destDir}.previous-$token');
-        await dest.rename(previous.path);
-      }
-      try {
-        await staging.rename(input.destDir);
-      } catch (_) {
-        if (previous != null) {
-          try {
-            if (await previous.exists()) {
-              await previous.rename(input.destDir);
-            }
-          } catch (restoreError) {
-            _logger.warning(
-                'Failed to restore previous install at ${previous.path}: '
-                '$restoreError');
-          }
-        }
-        rethrow;
-      }
-      if (previous != null) {
+        // .desktop launchers must be executable to be picked up by some
+        // desktop environments (dart:io has no chmod API; best-effort).
         try {
-          await previous.delete(recursive: true);
+          await Process.run('chmod', ['+x', launcherFile.path]);
         } catch (e) {
-          _logger.warning('Failed to remove old install ${previous.path}: $e');
+          _logger.warning('Failed to mark launcher executable: $e');
         }
-      }
-    } catch (_) {
-      if (staging.existsSync()) {
-        try {
-          await staging.delete(recursive: true);
-        } catch (e) {
-          _logger.warning('Failed to clean up staging directory: $e');
-        }
-      }
-      rethrow;
-    }
+      },
+    );
 
     // Best-effort refresh of the desktop database.
     try {
       await Process.run(
         'update-desktop-database',
-        [input.launcherDir],
+        [launcherDir],
       ).timeout(const Duration(seconds: 5));
     } catch (_) {
       // Ignore failure (e.g. tool missing).
@@ -323,17 +218,17 @@ Categories=Utility;
     final input = _lastInput;
     final resolvedDest =
         destDir ?? (input != null ? input.destDir : _defaultDestDir.path);
-    final resolvedLauncherDir = launcherDir ??
-        (input != null ? input.launcherDir : defaultLauncherDir.path);
-    final resolvedLauncherName = launcherName ??
-        (input != null ? input.launcherName : '$appName.desktop');
+    final resolvedLauncherDir =
+        launcherDir ?? (input?.launcherDir ?? defaultLauncherDir.path);
+    final resolvedLauncherName =
+        launcherName ?? (input?.launcherName ?? '$appName.desktop');
 
     // Safety: never delete on an empty or dangerous path.
     if (resolvedLauncherDir.trim().isEmpty ||
         resolvedLauncherName.trim().isEmpty) {
       throw ArgumentError('uninstall: resolved paths must not be empty');
     }
-    _guardDestPath(resolvedDest);
+    guardDestPath(resolvedDest);
 
     final launcher = File('$resolvedLauncherDir/$resolvedLauncherName');
     final dest = Directory(resolvedDest);
@@ -348,19 +243,181 @@ Categories=Utility;
   }
 }
 
-/// macOS installer backend (not implemented yet).
+/// macOS installer backend: installs the built `.app` bundle into an
+/// Applications directory (default `$HOME/Applications`), best-effort
+/// registers it with Launch Services and sets the bundle icon.
+///
+/// [homeDir] and [applicationsDir] are injectable for tests; [runner]
+/// (default [defaultRunner]) runs the external `lsregister`/`PlistBuddy`
+/// helpers so tests can fake them.
 class MacOSInstaller implements DesktopInstaller {
-  @override
-  Future<bool> isInstalled() =>
-      throw UnimplementedError('Linux-first: not implemented yet');
+  /// App name used for default install location checks.
+  final String appName;
+
+  /// Home directory; defaults to `$HOME`.
+  final Directory homeDir;
+
+  /// Directory that holds installed `.app` bundles; defaults to
+  /// `<homeDir>/Applications`.
+  final Directory applicationsDir;
+
+  final ProcessRunner _runner;
+
+  final AppLogger _logger;
+
+  InstallInput? _lastInput;
+
+  /// Creates a [MacOSInstaller].
+  MacOSInstaller({
+    required this.appName,
+    Directory? homeDir,
+    Directory? applicationsDir,
+    ProcessRunner? runner,
+    AppLogger? logger,
+  })  : homeDir = homeDir ?? Directory(Platform.environment['HOME'] ?? '.'),
+        applicationsDir = applicationsDir ??
+            Directory(
+                '${(homeDir ?? Directory(Platform.environment['HOME'] ?? '.')).path}/Applications'),
+        _runner = runner ?? defaultRunner,
+        _logger = logger ?? AppLogger();
+
+  /// App bundle path for [destDir]: appends the `.app` suffix when missing
+  /// (e.g. `~/Applications/myapp` -> `~/Applications/myapp.app`).
+  static String appBundlePath(String destDir) {
+    final trimmed = destDir.trim();
+    return trimmed.endsWith('.app') ? trimmed : '$trimmed.app';
+  }
+
+  /// Validates that [bundlePath] is an existing directory that looks like a
+  /// macOS `.app` bundle (has `Contents/Info.plist`). Throws [ArgumentError]
+  /// otherwise, before anything is copied or deleted.
+  static void _validateAppBundle(String bundlePath) {
+    final bundle = Directory(bundlePath);
+    if (!bundle.existsSync() ||
+        bundle.statSync().type != FileSystemEntityType.directory) {
+      throw ArgumentError('bundle is not a directory: $bundlePath');
+    }
+    if (!File(p.join(bundlePath, 'Contents', 'Info.plist')).existsSync()) {
+      throw ArgumentError(
+          'bundle is not a macOS .app (missing Contents/Info.plist): '
+          '$bundlePath');
+    }
+  }
+
+  /// Destination directory used for default installs:
+  /// `<applicationsDir>/<appName>.app`.
+  String get _defaultDestDir => '${applicationsDir.path}/$appName.app';
+
+  /// Best-effort Launch Services registration of the bundle at [appPath]:
+  /// `lsregister -f` with a 5s timeout; warns on failure, never throws.
+  Future<void> _registerApp(String appPath) async {
+    try {
+      await _runner(
+        '/System/Library/Frameworks/CoreServices.framework/Frameworks/'
+        'LaunchServices.framework/Support/lsregister',
+        ['-f', appPath],
+      ).timeout(const Duration(seconds: 5));
+    } catch (e) {
+      _logger.warning('Failed to register $appPath with Launch Services: $e');
+    }
+  }
+
+  /// Best-effort Launch Services unregistration of the bundle at [appPath]
+  /// (`lsregister -u`); warns on failure, never throws.
+  Future<void> _unregisterApp(String appPath) async {
+    try {
+      await _runner(
+        '/System/Library/Frameworks/CoreServices.framework/Frameworks/'
+        'LaunchServices.framework/Support/lsregister',
+        ['-u', appPath],
+      ).timeout(const Duration(seconds: 5));
+    } catch (e) {
+      _logger.warning('Failed to unregister $appPath with Launch Services: $e');
+    }
+  }
+
+  /// Copies [iconPath] into the bundle's `Contents/Resources` as
+  /// `AppIcon.icns` and sets `CFBundleIconFile` via PlistBuddy. Both steps
+  /// are best-effort: failures are logged as warnings, never thrown.
+  Future<void> _applyIcon(String appPath, String iconPath) async {
+    final iconFile = File(iconPath);
+    if (!iconFile.existsSync()) {
+      _logger.warning('Icon not found, skipping: $iconPath');
+      return;
+    }
+    try {
+      final resources = Directory('$appPath/Contents/Resources')
+        ..createSync(recursive: true);
+      await iconFile.copy('${resources.path}/AppIcon.icns');
+    } catch (e) {
+      _logger.warning('Failed to copy icon into $appPath: $e');
+      return;
+    }
+    try {
+      await _runner('/usr/libexec/PlistBuddy', [
+        '-c',
+        'Set :CFBundleIconFile AppIcon',
+        '$appPath/Contents/Info.plist',
+      ]).timeout(const Duration(seconds: 5));
+    } catch (e) {
+      _logger.warning('Failed to set CFBundleIconFile via PlistBuddy: $e');
+    }
+  }
 
   @override
-  Future<InstallResult> install(InstallInput input) =>
-      throw UnimplementedError('Linux-first: not implemented yet');
+  Future<bool> isInstalled({String? destDir}) async {
+    final resolved = destDir ?? _lastInput?.destDir ?? _defaultDestDir;
+    return Directory(appBundlePath(resolved)).exists();
+  }
 
   @override
-  Future<void> uninstall() =>
-      throw UnimplementedError('Linux-first: not implemented yet');
+  Future<InstallResult> install(InstallInput input) async {
+    _validateAppBundle(input.bundlePath);
+    // Guard the raw destination before the `.app` suffix is appended, so
+    // empty/dangerous values are rejected as given.
+    guardDestPath(input.destDir);
+    final appPath = appBundlePath(input.destDir);
+    final wasUpdated = await Directory(appPath).exists();
+    _logger.info('Installing ${input.appName} into $appPath');
+
+    await stageAndSwap(
+      bundlePath: input.bundlePath,
+      destDir: appPath,
+      logger: _logger,
+      finalize: (stagingPath) async {
+        final icon = input.icon;
+        if (icon != null) {
+          await _applyIcon(stagingPath, icon);
+        }
+      },
+    );
+
+    // Best-effort Launch Services registration of the final bundle.
+    await _registerApp(appPath);
+
+    _lastInput = input;
+    _logger.info('Installed ${input.appName} at $appPath');
+    return InstallResult(
+      destDir: appPath,
+      launcherPath: null,
+      wasUpdated: wasUpdated,
+    );
+  }
+
+  @override
+  Future<void> uninstall({String? destDir}) async {
+    final resolved = destDir ?? _lastInput?.destDir ?? _defaultDestDir;
+    guardDestPath(resolved);
+    final appPath = appBundlePath(resolved);
+    guardDestPath(appPath);
+    final app = Directory(appPath);
+    if (await app.exists()) {
+      // Unregister before deleting so Launch Services drops the entry.
+      await _unregisterApp(appPath);
+      await app.delete(recursive: true);
+    }
+    _logger.info('Uninstalled $appName');
+  }
 }
 
 /// Windows installer backend (not implemented yet).
@@ -374,6 +431,6 @@ class WindowsInstaller implements DesktopInstaller {
       throw UnimplementedError('Linux-first: not implemented yet');
 
   @override
-  Future<void> uninstall() =>
+  Future<void> uninstall({String? destDir}) =>
       throw UnimplementedError('Linux-first: not implemented yet');
 }

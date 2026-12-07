@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import '../host/platform.dart';
+
 /// Injectable runner for external processes.
 ///
 /// Called as `runner('flutter', ['--version'])` — the executable is passed
@@ -48,6 +50,11 @@ class DoctorReport {
 }
 
 /// Checks prerequisites such as the Flutter SDK and `flutter doctor`.
+///
+/// The check set depends on the target platform: Linux (and the Windows
+/// placeholder) check the Flutter SDK and `flutter doctor`; macOS
+/// additionally checks the native build toolchain (Xcode command line
+/// tools, CMake and Ninja), which `flutter build macos` requires.
 class Doctor {
   /// Creates a doctor. Optionally injects a [runner] for testing; defaults
   /// to [Process.run].
@@ -55,13 +62,37 @@ class Doctor {
 
   final ProcessRunner _runner;
 
-  /// Runs all checks and returns a [DoctorReport]. Never throws.
-  Future<DoctorReport> run({ProcessRunner? runner}) async {
+  /// Runs all checks for [platform] and returns a [DoctorReport]. Never
+  /// throws.
+  ///
+  /// [platform] defaults to the detected host platform; unrecognized hosts
+  /// fall back to [PlatformKind.linux], matching the CLI's behavior before
+  /// the platform gate.
+  Future<DoctorReport> run({
+    PlatformKind? platform,
+    ProcessRunner? runner,
+  }) async {
     final effective = runner ?? _runner;
+    final kind = platform ?? _detectHost();
     final checks = <DoctorCheck>[];
     checks.add(await _checkFlutter(effective));
-    checks.add(await _checkDoctor(effective));
+    if (kind == PlatformKind.macos) {
+      checks.add(await _checkXcodeSelect(effective));
+      checks.add(await _checkVersionedTool(effective, 'cmake'));
+      checks.add(await _checkVersionedTool(effective, 'ninja'));
+    } else {
+      checks.add(await _checkDoctor(effective));
+    }
     return DoctorReport(checks);
+  }
+
+  /// Detected host platform, or [PlatformKind.linux] when unrecognized.
+  static PlatformKind _detectHost() {
+    try {
+      return PlatformKind.current();
+    } catch (_) {
+      return PlatformKind.linux;
+    }
   }
 
   Future<DoctorCheck> _checkFlutter(ProcessRunner runner) async {
@@ -90,6 +121,46 @@ class Doctor {
     } catch (_) {
       return DoctorCheck(
           name: 'flutter_doctor', ok: false, detail: 'not found');
+    }
+  }
+
+  /// Checks that the Xcode command line tools are installed
+  /// (`xcode-select -p` prints the developer directory path).
+  Future<DoctorCheck> _checkXcodeSelect(ProcessRunner runner) async {
+    try {
+      final result = await runner('xcode-select', ['-p']);
+      final out = (result.stdout as String? ?? '').trim();
+      final ok = result.exitCode == 0 && out.isNotEmpty;
+      return DoctorCheck(
+        name: 'xcode-select',
+        ok: ok,
+        detail: ok ? out : 'exit code ${result.exitCode}',
+      );
+    } catch (_) {
+      return DoctorCheck(name: 'xcode-select', ok: false, detail: 'not found');
+    }
+  }
+
+  /// Checks that [tool] is on the PATH and prints a version
+  /// (`cmake --version`, `ninja --version`).
+  Future<DoctorCheck> _checkVersionedTool(
+      ProcessRunner runner, String tool) async {
+    try {
+      final result = await runner(tool, ['--version']);
+      final out =
+          ((result.stdout as String? ?? '') + (result.stderr as String? ?? ''))
+              .trim();
+      final ok = result.exitCode == 0 && out.isNotEmpty;
+      final firstLine = out.isEmpty ? '' : out.split('\n').first.trim();
+      return DoctorCheck(
+        name: tool,
+        ok: ok,
+        detail: ok && firstLine.isNotEmpty
+            ? firstLine
+            : 'exit code ${result.exitCode}',
+      );
+    } catch (_) {
+      return DoctorCheck(name: tool, ok: false, detail: 'not found');
     }
   }
 

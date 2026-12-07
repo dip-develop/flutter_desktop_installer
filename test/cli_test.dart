@@ -109,5 +109,87 @@ flutter_desktop_installer:
       expect(await Directory('${tmp.path}/dest').exists(), isFalse);
       expect(await desktop.exists(), isFalse);
     });
+
+    test('macOS host: builds the macos target and installs the .app bundle',
+        () async {
+      final tmp = Directory.systemTemp.createTempSync('runner_macos_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final projectDir = Directory('${tmp.path}/project')..createSync();
+      File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
+name: mac_app
+flutter:
+  uses-material-design: true
+flutter_desktop_installer:
+  installPath: ${tmp.path}/Applications/mac_app
+''');
+      final appsDir = Directory('${tmp.path}/Applications');
+      final calls = <List<String>>[];
+
+      Future<ProcessResult> fakeRunner(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+      }) async {
+        calls.add([executable, ...args]);
+        // Simulate `flutter build macos`: emit the .app bundle on disk and
+        // report it the way the flutter CLI does (pointing at the
+        // executable inside the bundle).
+        final app = Directory(
+            '${projectDir.path}/build/macos/Build/Products/Release/mac_app.app')
+          ..createSync(recursive: true);
+        Directory('${app.path}/Contents/MacOS').createSync(recursive: true);
+        File('${app.path}/Contents/Info.plist').writeAsStringSync('<plist/>');
+        File('${app.path}/Contents/MacOS/mac_app')
+            .writeAsStringSync('#!/bin/sh\n');
+        return ProcessResult(
+            0, 0, '✓ Built ${app.path}/Contents/MacOS/mac_app.\n', '');
+      }
+
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final runner = CliRunner(
+        stdout: out,
+        stderr: err,
+        processRunner: fakeRunner,
+        installerFactory: (appName) => MacOSInstaller(
+          appName: appName,
+          homeDir: Directory(tmp.path),
+          applicationsDir: appsDir,
+        ),
+        // The wiring test simulates a macOS host on any CI platform.
+        hostPlatform: PlatformKind.macos,
+      );
+
+      final originalCwd = Directory.current;
+      Directory.current = projectDir;
+      try {
+        expect(await runner.run(['install']), 0, reason: err.toString());
+      } finally {
+        Directory.current = originalCwd;
+      }
+
+      // The build targeted the macos platform.
+      expect(calls.any((a) => a[0] == 'flutter' && a.contains('macos')), isTrue,
+          reason: 'calls: $calls');
+      // The installed .app bundle landed in the Applications directory.
+      expect(await Directory('${appsDir.path}/mac_app.app').exists(), isTrue);
+      expect(
+          await File('${appsDir.path}/mac_app.app/Contents/MacOS/mac_app')
+              .exists(),
+          isTrue);
+      expect(out.toString(), contains('Installed mac_app'));
+      // macOS has no .desktop launcher concept.
+      expect(out.toString(), isNot(contains('Launcher:')));
+    });
+
+    test('unsupported platform (windows) exits 69 naming the platform',
+        () async {
+      final err = StringBuffer();
+      final runner = CliRunner(stderr: err, hostPlatform: PlatformKind.windows);
+      expect(await runner.run(['install']), 69);
+      expect(err.toString(), contains('Windows'));
+      expect(await runner.run(['doctor']), 69);
+      expect(await runner.run(['uninstall']), 69);
+    });
   });
 }

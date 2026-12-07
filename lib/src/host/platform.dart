@@ -29,7 +29,7 @@ enum PlatformKind {
 /// Default local install destination for [kind].
 ///
 /// - linux: `$HOME/.local/share/<appName>`
-/// - macos: `/Applications/<appName>.app`
+/// - macos: `$HOME/Applications/<appName>.app`
 /// - windows: `%LOCALAPPDATA%/<appName>`
 ///   (fallback `$HOME/AppData/Local/<appName>`)
 String defaultDestFor(PlatformKind kind, String appName) {
@@ -38,7 +38,8 @@ String defaultDestFor(PlatformKind kind, String appName) {
       final home = Platform.environment['HOME'] ?? '~';
       return '$home/.local/share/$appName';
     case PlatformKind.macos:
-      return '/Applications/$appName.app';
+      final home = Platform.environment['HOME'] ?? '~';
+      return '$home/Applications/$appName.app';
     case PlatformKind.windows:
       final localAppData = Platform.environment['LOCALAPPDATA'];
       final home = Platform.environment['HOME'] ?? '~';

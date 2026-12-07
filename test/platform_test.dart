@@ -26,8 +26,9 @@ void main() {
       expect(defaultDestFor(PlatformKind.linux, 'my_app'),
           endsWith('/.local/share/my_app'));
     });
-    test('macos contains .app', () {
-      expect(defaultDestFor(PlatformKind.macos, 'my_app'), contains('.app'));
+    test('macos ends with /Applications/<appName>.app', () {
+      expect(defaultDestFor(PlatformKind.macos, 'my_app'),
+          endsWith('/Applications/my_app.app'));
     });
     test('windows contains appName', () {
       expect(
