@@ -17,6 +17,19 @@ Future<Directory> _makeBundle(Directory root, String appName) async {
   return bundle;
 }
 
+/// Mirrors [LinuxInstaller]'s .desktop value quoting: values are wrapped in
+/// double quotes with embedded backslashes/quotes escaped. On Windows, temp
+/// paths contain backslashes, so the `Exec=` line doubles them; on Linux
+/// this is the identity for the paths used here.
+String _desktopQuoted(String value) {
+  final escaped = value
+      .replaceAll(r'\', r'\\')
+      .replaceAll('"', r'\"')
+      .replaceAll('\r', r'\r')
+      .replaceAll('\n', r'\n');
+  return '"$escaped"';
+}
+
 void main() {
   test('install copies bundle tree into destDir', () async {
     final tmp = await _makeTempDir();
@@ -52,7 +65,8 @@ void main() {
     ));
     final contents = await File(result.launcherPath).readAsString();
     expect(contents, contains('Name="myapp"'));
-    expect(contents, contains('Exec="${destDir.path}/myapp"'));
+    expect(
+        contents, contains('Exec=${_desktopQuoted('${destDir.path}/myapp')}'));
     expect(contents, contains('Icon="myapp-icon"'));
   });
 
@@ -72,7 +86,8 @@ void main() {
     ));
     final contents = await File(result.launcherPath).readAsString();
     expect(contents, contains('Name="My App Display"'));
-    expect(contents, contains('Exec="${destDir.path}/my_app_binary"'));
+    expect(contents,
+        contains('Exec=${_desktopQuoted('${destDir.path}/my_app_binary')}'));
   });
 
   test('launcher file is executable', () async {
@@ -89,7 +104,9 @@ void main() {
     ));
     expect(File(result.launcherPath).statSync().mode & 0x49 != 0, isTrue,
         reason: 'launcher should carry executable bits');
-  });
+  },
+      // POSIX executable bits do not exist on Windows.
+      skip: Platform.isWindows ? 'no executable bits on Windows' : null);
 
   test('stale staging/previous dirs are purged at install start', () async {
     final tmp = await _makeTempDir();
@@ -195,7 +212,9 @@ void main() {
     expect(await File('${destDir.path}/real.txt').exists(), isTrue);
     expect(
         await File('${destDir.path}/real.txt').readAsString(), 'payload-real');
-  });
+  },
+      // Creating symlinks requires privileges (or Developer Mode) on Windows.
+      skip: Platform.isWindows ? 'symlinks need privileges on Windows' : null);
 
   test('failed copy leaves existing dest intact (staging swap)', () async {
     final tmp = await _makeTempDir();

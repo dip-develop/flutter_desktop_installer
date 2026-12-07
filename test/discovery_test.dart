@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_install_app/src/discovery/project.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 Future<Directory> _makeTempDir() async {
@@ -27,7 +28,7 @@ flutter:
     final project = FlutterProject.find(startDir: sub);
     expect(project, isNotNull);
     expect(project!.path.path, root.path);
-    expect(project.pubspecFile.path, '${root.path}/pubspec.yaml');
+    expect(project.pubspecFile.path, p.join(root.path, 'pubspec.yaml'));
   });
 
   test('returns null when no flutter: section', () async {
@@ -83,6 +84,6 @@ flutter:
   uses-material-design: true
 ''');
     project = FlutterProject.find(startDir: root2);
-    expect(project!.appName, root2.path.split('/').last);
+    expect(project!.appName, p.basename(root2.path));
   });
 }

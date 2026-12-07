@@ -1,8 +1,22 @@
 import 'dart:io';
 
 import 'package:flutter_install_app/flutter_install_app.dart';
+import 'package:flutter_install_app/src/host/platform.dart';
 import 'package:flutter_install_app/src/installer/installer.dart';
 import 'package:test/test.dart';
+
+/// Mirrors [LinuxInstaller]'s .desktop value quoting: values are wrapped in
+/// double quotes with embedded backslashes/quotes escaped. On Windows, temp
+/// paths contain backslashes, so the `Exec=` line doubles them; on Linux
+/// this is the identity for the paths used here.
+String _desktopQuoted(String value) {
+  final escaped = value
+      .replaceAll(r'\', r'\\')
+      .replaceAll('"', r'\"')
+      .replaceAll('\r', r'\r')
+      .replaceAll('\n', r'\n');
+  return '"$escaped"';
+}
 
 void main() {
   group('CliRunner', () {
@@ -66,6 +80,8 @@ flutter_install:
           homeDir: homeDir,
           shareDir: shareDir,
         ),
+        // The wiring test simulates a Linux host on any CI platform.
+        hostPlatform: PlatformKind.linux,
       );
 
       final originalCwd = Directory.current;
@@ -81,7 +97,8 @@ flutter_install:
       expect(await desktop.exists(), isTrue);
       final contents = await desktop.readAsString();
       expect(contents, contains('Name="wiring_app"'));
-      expect(contents, contains('Exec="${tmp.path}/dest/wiring_app"'));
+      expect(contents,
+          contains('Exec=${_desktopQuoted('${tmp.path}/dest/wiring_app')}'));
 
       Directory.current = projectDir;
       try {

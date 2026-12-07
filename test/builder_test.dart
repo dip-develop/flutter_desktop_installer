@@ -4,6 +4,7 @@ import 'package:flutter_install_app/src/builder/builder.dart';
 import 'package:flutter_install_app/src/config/schema.dart';
 import 'package:flutter_install_app/src/discovery/project.dart';
 import 'package:flutter_install_app/src/host/platform.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 void main() {
@@ -48,12 +49,14 @@ void main() {
     expect(result.stdout, 'Building...');
     expect(result.stderr, '');
     // No "✓ Built" line and nothing on disk: canonical release path.
-    expect(result.bundlePath, '${tmp.path}/build/linux/x64/release/bundle');
+    expect(result.bundlePath,
+        p.join(tmp.path, 'build', 'linux', 'x64', 'release', 'bundle'));
   });
 
   test('"✓ Built" line resolves bundlePath (relative dir form)', () async {
-    final bundle = Directory('${tmp.path}/build/linux/x64/debug/bundle')
-      ..createSync(recursive: true);
+    final bundle =
+        Directory(p.join(tmp.path, 'build', 'linux', 'x64', 'debug', 'bundle'))
+          ..createSync(recursive: true);
     Future<ProcessResult> runner(
       String executable,
       List<String> args, {
@@ -68,12 +71,15 @@ void main() {
         await AppBuilder(runner: runner).build(project, PlatformKind.linux);
 
     expect(result.success, true);
-    expect(result.bundlePath, bundle.path);
+    // The "✓ Built" line carries forward slashes; compare separator-
+    // agnostic so the assertion holds on Windows too.
+    expect(p.equals(bundle.path, result.bundlePath), isTrue);
   });
 
   test('"✓ Built" line pointing at the binary resolves to the bundle dir',
       () async {
-    final bundle = Directory('${tmp.path}/build/linux/x64/release/bundle')
+    final bundle = Directory(
+        p.join(tmp.path, 'build', 'linux', 'x64', 'release', 'bundle'))
       ..createSync(recursive: true);
     File('${bundle.path}/my_app').writeAsStringSync('#!/bin/sh\n');
     Future<ProcessResult> runner(
@@ -93,7 +99,8 @@ void main() {
   });
 
   test('probes conventional locations when no "✓ Built" line', () async {
-    final bundle = Directory('${tmp.path}/build/linux/x64/release/bundle')
+    final bundle = Directory(
+        p.join(tmp.path, 'build', 'linux', 'x64', 'release', 'bundle'))
       ..createSync(recursive: true);
     Future<ProcessResult> runner(
       String executable,
@@ -125,7 +132,9 @@ void main() {
 
     expect(result.success, false);
     expect(result.stderr, 'build failed');
-    expect(result.bundlePath,
-        '${tmp.path}/build/macos/Build/Products/Release/test_app.app');
+    expect(
+        result.bundlePath,
+        p.join(tmp.path, 'build', 'macos', 'Build', 'Products', 'Release',
+            'test_app.app'));
   });
 }

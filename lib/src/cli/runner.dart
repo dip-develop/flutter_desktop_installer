@@ -16,7 +16,9 @@ import '../version.dart';
 /// Subcommands are wired for Linux; other platforms print "Linux-only for now"
 /// and return 69. Output goes through the injected [stdout]/[stderr] sinks
 /// (defaults to the real stdout/stderr) so tests can capture output.
-/// [processRunner] and [installerFactory] are injectable for testing.
+/// [processRunner], [installerFactory] and [hostPlatform] are injectable for
+/// testing; [hostPlatform] defaults to the detected host platform, so
+/// production behavior is unchanged.
 ///
 /// Exit codes: 0 success; 64 usage/discovery error; 69 unsupported platform;
 /// 70 unexpected/build/install failure.
@@ -26,11 +28,13 @@ class CliRunner extends CommandRunner<int> {
     StringSink? stderr,
     ProcessRunner? processRunner,
     LinuxInstaller Function(String appName)? installerFactory,
+    PlatformKind? hostPlatform,
   })  : _stdout = stdout ?? defaultStdout(),
         _stderr = stderr ?? defaultStderr(),
         _processRunner = processRunner ?? defaultRunner,
         _installerFactory =
             installerFactory ?? ((appName) => LinuxInstaller(appName: appName)),
+        _hostPlatform = hostPlatform,
         super(
           'flutter_install_app',
           'Build and install a Flutter desktop app locally.',
@@ -42,13 +46,14 @@ class CliRunner extends CommandRunner<int> {
       help: 'Show the version and exit.',
     );
 
-    addCommand(_DoctorCommand(_stdout, _stderr, _processRunner));
-    addCommand(_InfoCommand(_stdout, _stderr));
+    addCommand(_DoctorCommand(_stdout, _stderr, _processRunner, _hostPlatform));
+    addCommand(_InfoCommand(_stdout, _stderr, _hostPlatform));
     addCommand(_InstallCommand(
       _stdout,
       _stderr,
       _processRunner,
       _installerFactory,
+      _hostPlatform,
       update: false,
     ));
     addCommand(_InstallCommand(
@@ -56,15 +61,21 @@ class CliRunner extends CommandRunner<int> {
       _stderr,
       _processRunner,
       _installerFactory,
+      _hostPlatform,
       update: true,
     ));
-    addCommand(_UninstallCommand(_stdout, _stderr, _installerFactory));
+    addCommand(
+        _UninstallCommand(_stdout, _stderr, _installerFactory, _hostPlatform));
   }
 
   final StringSink _stdout;
   final StringSink _stderr;
   final ProcessRunner _processRunner;
   final LinuxInstaller Function(String appName) _installerFactory;
+
+  /// Injected host platform override; null means detect via
+  /// [PlatformKind.current] at command time.
+  final PlatformKind? _hostPlatform;
 
   static StringSink defaultStdout() => stdout;
   static StringSink defaultStderr() => stderr;
@@ -107,12 +118,14 @@ class CliRunner extends CommandRunner<int> {
 
 /// Base class for Linux-only subcommands.
 abstract class _LinuxCommand extends Command<int> {
-  _LinuxCommand(this._name, this._description, this._stdout, this._stderr);
+  _LinuxCommand(this._name, this._description, this._stdout, this._stderr,
+      this._hostPlatform);
 
   final String _name;
   final String _description;
   final StringSink _stdout;
   final StringSink _stderr;
+  final PlatformKind? _hostPlatform;
 
   @override
   String get name => _name;
@@ -126,7 +139,8 @@ abstract class _LinuxCommand extends Command<int> {
   /// as unsupported: prints "unsupported platform" and returns 69.
   int? _requireLinux() {
     try {
-      if (PlatformKind.current() != PlatformKind.linux) {
+      final kind = _hostPlatform ?? PlatformKind.current();
+      if (kind != PlatformKind.linux) {
         _stderr.writeln('Linux-only for now');
         return 69;
       }
@@ -139,8 +153,9 @@ abstract class _LinuxCommand extends Command<int> {
 }
 
 class _DoctorCommand extends _LinuxCommand {
-  _DoctorCommand(StringSink stdout, StringSink stderr, this._runner)
-      : super('doctor', 'Check prerequisites.', stdout, stderr);
+  _DoctorCommand(StringSink stdout, StringSink stderr, this._runner,
+      PlatformKind? hostPlatform)
+      : super('doctor', 'Check prerequisites.', stdout, stderr, hostPlatform);
 
   final ProcessRunner _runner;
 
@@ -158,8 +173,8 @@ class _DoctorCommand extends _LinuxCommand {
 }
 
 class _InfoCommand extends _LinuxCommand {
-  _InfoCommand(StringSink stdout, StringSink stderr)
-      : super('info', 'Show project info.', stdout, stderr);
+  _InfoCommand(StringSink stdout, StringSink stderr, PlatformKind? hostPlatform)
+      : super('info', 'Show project info.', stdout, stderr, hostPlatform);
 
   @override
   FutureOr<int> run() async {
@@ -188,13 +203,15 @@ class _InstallCommand extends _LinuxCommand {
     StringSink stdout,
     StringSink stderr,
     this._runner,
-    this._installerFactory, {
+    this._installerFactory,
+    PlatformKind? hostPlatform, {
     required this.update,
   }) : super(
             update ? 'update' : 'install',
             update ? 'Update the installed app.' : 'Install the app locally.',
             stdout,
-            stderr);
+            stderr,
+            hostPlatform);
 
   final bool update;
   final ProcessRunner _runner;
@@ -253,7 +270,8 @@ class _UninstallCommand extends _LinuxCommand {
     StringSink stdout,
     StringSink stderr,
     this._installerFactory,
-  ) : super('uninstall', 'Uninstall the app.', stdout, stderr);
+    PlatformKind? hostPlatform,
+  ) : super('uninstall', 'Uninstall the app.', stdout, stderr, hostPlatform);
 
   final LinuxInstaller Function(String appName) _installerFactory;
 

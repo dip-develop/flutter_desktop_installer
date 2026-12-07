@@ -134,7 +134,8 @@ class LinuxInstaller implements DesktopInstaller {
   }
 
   /// Rejects paths that are dangerous to copy over or delete: empty, `/`,
-  /// `$HOME`, or the current working directory.
+  /// `$HOME`, the current working directory, or (on Windows) a drive root
+  /// such as `C:\`.
   static void _guardDestPath(String path) {
     final trimmed = path.trim();
     if (trimmed.isEmpty) {
@@ -148,6 +149,12 @@ class LinuxInstaller implements DesktopInstaller {
         p.normalize(p.absolute(home.trim())),
       p.normalize(p.absolute(Directory.current.path)),
     };
+    if (Platform.isWindows) {
+      // Drive roots (C:\, D:\, ...) are as dangerous as POSIX `/`.
+      for (var code = 0x41; code <= 0x5A; code++) {
+        dangerous.add(p.normalize('${String.fromCharCode(code)}:\\'));
+      }
+    }
     if (dangerous.contains(resolved)) {
       throw ArgumentError('refusing to use dangerous destination: $path');
     }
