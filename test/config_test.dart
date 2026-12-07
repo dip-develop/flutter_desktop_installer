@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_desktop_installer/src/config/schema.dart';
 import 'package:flutter_desktop_installer/src/host/platform.dart';
 import 'package:path/path.dart' as p;
@@ -63,6 +65,80 @@ void main() {
           cfg2.resolveDest(
               homeDir: home, appName: 'myapp', platform: PlatformKind.macos),
           '/opt/dest');
+    });
+
+    group('windows', () {
+      // LOCALAPPDATA presence depends on the CI host: set on windows-latest,
+      // unset on linux/macOS (where the $HOME/AppData/Local fallback runs).
+      final localAppData = Platform.environment['LOCALAPPDATA'];
+      final hasLocalAppData = localAppData != null && localAppData.isNotEmpty;
+
+      test('default: %LOCALAPPDATA%/<appName> when LOCALAPPDATA is set',
+          skip: !hasLocalAppData, () {
+        const cfg = FlutterInstallConfig();
+        expect(
+            p.equals(
+                p.join(localAppData!, 'myapp'),
+                cfg.resolveDest(
+                    homeDir: home,
+                    appName: 'myapp',
+                    platform: PlatformKind.windows)),
+            isTrue);
+      });
+
+      test('default: \$HOME/AppData/Local/<appName> when LOCALAPPDATA is unset',
+          skip: hasLocalAppData, () {
+        const cfg = FlutterInstallConfig();
+        expect(
+            p.equals(
+                p.join(home, 'AppData', 'Local', 'myapp'),
+                cfg.resolveDest(
+                    homeDir: home,
+                    appName: 'myapp',
+                    platform: PlatformKind.windows)),
+            isTrue);
+      });
+
+      test('installFolderName overrides the default folder', () {
+        const cfg = FlutterInstallConfig(installFolderName: 'MyApp');
+        final base =
+            hasLocalAppData ? localAppData : p.join(home, 'AppData', 'Local');
+        expect(
+            p.equals(
+                p.join(base, 'MyApp'),
+                cfg.resolveDest(
+                    homeDir: home,
+                    appName: 'myapp',
+                    platform: PlatformKind.windows)),
+            isTrue);
+      });
+
+      test('dest overrides installFolderName', () {
+        const cfg = FlutterInstallConfig(
+          dest: 'D:/dest',
+          installFolderName: 'MyApp',
+        );
+        expect(
+            cfg.resolveDest(
+                homeDir: home,
+                appName: 'myapp',
+                platform: PlatformKind.windows),
+            'D:/dest');
+      });
+
+      test('installPath overrides everything', () {
+        const cfg = FlutterInstallConfig(
+          installPath: 'D:/full',
+          dest: 'D:/dest',
+          installFolderName: 'MyApp',
+        );
+        expect(
+            cfg.resolveDest(
+                homeDir: home,
+                appName: 'myapp',
+                platform: PlatformKind.windows),
+            'D:/full');
+      });
     });
 
     test('platform defaults to linux', () {

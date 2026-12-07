@@ -32,6 +32,9 @@ enum PlatformKind {
 /// - macos: `$HOME/Applications/<appName>.app`
 /// - windows: `%LOCALAPPDATA%/<appName>`
 ///   (fallback `$HOME/AppData/Local/<appName>`)
+///
+/// Keep in sync with `FlutterInstallConfig.resolveDest` in
+/// `config/schema.dart` (which additionally honours `installFolderName`).
 String defaultDestFor(PlatformKind kind, String appName) {
   switch (kind) {
     case PlatformKind.linux:
