@@ -12,16 +12,18 @@ AppImage, flatpak, deb, rpm, MSI).
 
 - 🔍 **Project discovery** — finds the Flutter project from `pubspec.yaml`
 - 🩺 **Prerequisite checks** — `doctor` verifies the Flutter SDK before building
-- 🚀 **One-command install** — `flutter build` + copy + `.desktop` launcher
+- 🚀 **One-command install** — `flutter build` + copy + launcher/icon
+  (XDG `.desktop` entry on Linux, `.app` bundle on macOS)
 - 🔄 **Update in place** — `update` refreshes an existing install
 - 🧹 **Clean uninstall** — removes the bundle and the launcher
-- ⚙️ **Zero-config defaults** — sane `~/.local/share/<app>` install with optional `pubspec.yaml` overrides
+- ⚙️ **Zero-config defaults** — per-platform defaults (`~/.local/share/<app>`
+  on Linux, `~/Applications/<app>.app` on macOS) with optional `pubspec.yaml` overrides
 
 ## Requirements
 
 - Dart SDK `>=3.4.0 <4.0.0`
 - Flutter SDK with desktop support enabled
-- Linux today; macOS and Windows are planned (see [Roadmap](#roadmap))
+- Linux and macOS supported; Windows is planned (see [Roadmap](#roadmap))
 
 ## Installation
 
@@ -55,7 +57,9 @@ Global flags: `--help` / `-h`, `--version` / `-v`.
 
 ### `doctor`
 
-Check prerequisites (Flutter SDK availability and `flutter doctor`):
+Check prerequisites. On Linux: Flutter SDK availability and `flutter doctor`.
+On macOS it additionally checks the native build toolchain (`xcode-select`,
+`cmake`, `ninja`) that `flutter build macos` requires:
 
 ```sh
 flutter_desktop_installer doctor
@@ -64,6 +68,15 @@ flutter_desktop_installer doctor
 ```text
 flutter: ok - Flutter 3.24.0 at /snap/flutter/current/flutter
 flutter_doctor: ok - exit code 0
+```
+
+On macOS:
+
+```text
+flutter: ok - 3.24
+xcode-select: ok - /Library/Developer/CommandLineTools
+cmake: ok - cmake version 3.28.1
+ninja: ok - 1.11.1
 ```
 
 ### `info`
@@ -83,7 +96,8 @@ Config: appName=(default), icon=assets/icon.png, dest=(none), installFolderName=
 
 ### `install`
 
-Build (`flutter build linux`) and install the app locally:
+Build for the host platform (`flutter build linux` / `flutter build macos`)
+and install the app locally:
 
 ```sh
 flutter_desktop_installer install
@@ -125,7 +139,7 @@ Uninstalled my_app
 |------|---------|
 | 0 | Success |
 | 64 | Usage error or no Flutter project found |
-| 69 | Unsupported platform (non-Linux host) |
+| 69 | Unsupported platform (Windows host) |
 | 70 | Build or install failure |
 
 ## Configuration
@@ -148,32 +162,55 @@ The legacy `flutter_install:` key is still accepted as a fallback
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `appName` | string | project name | Human-readable app name used in the launcher |
-| `icon` | string | none | Icon path used for the launcher entry |
-| `installFolderName` | string | app name | Folder name created under `~/.local/share` |
+| `icon` | string | none | Icon path used for the launcher/bundle icon |
+| `installFolderName` | string | app name | Folder name under the platform default directory |
 | `installPath` | string | none | Full destination override (absolute path); wins over everything below |
 | `dest` | string | none | Destination placeholder; wins over `installFolderName` |
 
 Destination resolution precedence:
 
 ```text
-installPath  >  dest  >  ~/.local/share/<installFolderName>  >  ~/.local/share/<appName>
+installPath  >  dest  >  platform default
+
+linux: ~/.local/share/<installFolderName>  >  ~/.local/share/<appName>
+macos: ~/Applications/<appName>
 ```
 
-The `.desktop` launcher is always written to `~/.local/share/applications/`
-so `install` and `uninstall` always agree on where it lives.
+On Linux the `.desktop` launcher is always written to
+`~/.local/share/applications/` so `install` and `uninstall` always agree on
+where it lives.
 
 See [`example/pubspec.example.yaml`](example/pubspec.example.yaml) for a full example.
+
+## macOS
+
+`install` runs `flutter build macos` and copies the resulting `.app` bundle
+into `~/Applications/<appName>.app` — a user-local location, so no `sudo`
+is needed. The bundle is registered with Launch Services (`lsregister`) and
+the configured `icon` is copied into the bundle as `AppIcon.icns`
+(`CFBundleIconFile` is set with `PlistBuddy`); both steps are best-effort
+and only warn on failure.
+
+To install system-wide instead, point `installPath` at `/Applications`:
+
+```yaml
+flutter_desktop_installer:
+  installPath: /Applications/my_app
+```
+
+Prerequisites (checked by `doctor`): Xcode command line tools, CMake and
+Ninja — the toolchain `flutter build macos` needs.
 
 ## Supported platforms
 
 | Platform | Status |
 |----------|--------|
 | Linux | ✅ Supported |
-| macOS | 🚧 Planned |
+| macOS | ✅ Supported |
 | Windows | 🚧 Planned |
 
-On a non-Linux host, commands exit with code **69** and print
-`Linux-only for now`.
+On an unsupported host, commands exit with code **69** and print a message
+naming the platform (e.g. `Windows is not supported yet`).
 
 ## Development
 
@@ -194,7 +231,7 @@ with injectable process runner and installer factory for testing. See
 ## Roadmap
 
 - [x] Linux local install (bundle copy + launcher/icon)
-- [ ] macOS support
+- [x] macOS local install (`.app` copy + Launch Services registration)
 - [ ] Windows support
 
 ## License
