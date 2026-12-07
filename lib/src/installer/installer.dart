@@ -71,8 +71,10 @@ abstract class DesktopInstaller {
   /// Installs the bundle into the local location.
   Future<InstallResult> install(InstallInput input);
 
-  /// Removes the local install.
-  Future<void> uninstall();
+  /// Removes the local install. [destDir] overrides the destination resolved
+  /// at install time (or the platform default) — the CLI passes the same
+  /// destination that [install] used so both always agree.
+  Future<void> uninstall({String? destDir});
 }
 
 /// Linux installer backend (XDG layout).
@@ -429,6 +431,6 @@ class WindowsInstaller implements DesktopInstaller {
       throw UnimplementedError('Linux-first: not implemented yet');
 
   @override
-  Future<void> uninstall() =>
+  Future<void> uninstall({String? destDir}) =>
       throw UnimplementedError('Linux-first: not implemented yet');
 }

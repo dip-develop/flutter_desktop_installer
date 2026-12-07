@@ -95,7 +95,18 @@ class AppBuilder {
       // The line usually points at the executable inside the bundle;
       // prefer the bundle directory when the path is a file.
       if (Directory(path).existsSync()) return path;
-      if (File(path).existsSync()) return p.dirname(path);
+      if (File(path).existsSync()) {
+        // macOS: the line may point at the executable inside the bundle;
+        // walk up to the enclosing `.app` directory when present.
+        if (platform == PlatformKind.macos) {
+          var dir = Directory(path).parent;
+          while (dir.path != dir.parent.path) {
+            if (dir.path.endsWith('.app')) return dir.path;
+            dir = dir.parent;
+          }
+        }
+        return p.dirname(path);
+      }
     }
     for (final candidate in _probeCandidates(project, platform)) {
       if (Directory(candidate).existsSync()) return candidate;
