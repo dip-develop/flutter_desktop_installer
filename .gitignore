@@ -9,5 +9,6 @@ build/
 .dart_tool/package_config.json
 
 # Lock files (generated)
+*.lock
 pubspec.lock
 .pub/
