@@ -1,4 +1,4 @@
-import 'package:flutter_install_app/src/host/platform.dart';
+import 'package:flutter_desktop_installer/src/host/platform.dart';
 import 'package:test/test.dart';
 
 void main() {

@@ -1,6 +1,6 @@
 import 'package:logging/logging.dart' as logging;
 
-/// A thin wrapper over [package:logging] for flutter_install_app.
+/// A thin wrapper over [package:logging] for flutter_desktop_installer.
 ///
 /// Logs messages via a [logging.Logger] and optionally also writes them to a
 /// [StringSink] sink — useful for tests and capturing output.
@@ -13,7 +13,7 @@ class AppLogger {
   /// dropped after being logged (quiet by default, suitable for library use —
   /// CLI output is written to its own sinks, not through this logger).
   AppLogger({logging.Level level = logging.Level.INFO, StringSink? sink})
-      : _logger = logging.Logger('flutter_install_app'),
+      : _logger = logging.Logger('flutter_desktop_installer'),
         _sink = sink,
         _minLevel = level;
 

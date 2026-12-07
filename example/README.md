@@ -1,9 +1,9 @@
 # Example configuration
 
-Add the `flutter_install:` section to your project's `pubspec.yaml`:
+Add the `flutter_desktop_installer:` section to your project's `pubspec.yaml`:
 
 ```yaml
-flutter_install:
+flutter_desktop_installer:
   appName: my_app
   icon: assets/icon.png
   installFolderName: my_app  # the folder name created under the install base

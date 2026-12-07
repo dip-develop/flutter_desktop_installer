@@ -2,7 +2,9 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
-/// Configuration model for the `flutter_install:` section in pubspec.yaml.
+/// Configuration model for the `flutter_desktop_installer:` section in
+/// pubspec.yaml. The legacy `flutter_install:` key is still accepted (see
+/// [fromYaml]).
 class FlutterInstallConfig {
   /// Optional human-readable app name override.
   final String? appName;
@@ -32,17 +34,23 @@ class FlutterInstallConfig {
   static FlutterInstallConfig get defaults => const FlutterInstallConfig();
 
   /// Builds a config from a full YAML document map: reads the
-  /// `flutter_install` section. Returns defaults when the section is absent
-  /// or unparseable.
+  /// `flutter_desktop_installer` section, falling back to the legacy
+  /// `flutter_install` section (deprecated; kept for backwards compatibility
+  /// with pubspecs written before the package rename). Returns defaults when
+  /// no section is present or the section is unparseable.
   static FlutterInstallConfig fromYaml(Map<String, dynamic> yaml) {
     try {
-      return fromConfigSection(yaml['flutter_install']);
+      // Prefer the current key; fall back to the legacy key only when the
+      // new one is absent.
+      final section = yaml['flutter_desktop_installer'] ??
+          yaml['flutter_install']; // Deprecated legacy key.
+      return fromConfigSection(section);
     } catch (_) {
       return defaults;
     }
   }
 
-  /// Builds a config from a single `flutter_install` section map.
+  /// Builds a config from a single `flutter_desktop_installer` section map.
   ///
   /// Pure: no file IO. Returns defaults for missing or malformed values.
   static FlutterInstallConfig fromConfigSection(dynamic section) {

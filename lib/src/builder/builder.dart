@@ -103,7 +103,7 @@ class AppBuilder {
     return _fallbackBundlePath(project, platform);
   }
 
-  /// Extracts the path from a "✓ Built <path> ..." stdout line, if present.
+  /// Extracts the path from a "✓ Built `<path>` ..." stdout line, if present.
   String? _parseBuiltLine(String stdout) {
     for (final line in const LineSplitter().convert(stdout)) {
       final trimmed = line.trim();

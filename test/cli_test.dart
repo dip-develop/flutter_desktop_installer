@@ -1,8 +1,8 @@
 import 'dart:io';
 
-import 'package:flutter_install_app/flutter_install_app.dart';
-import 'package:flutter_install_app/src/host/platform.dart';
-import 'package:flutter_install_app/src/installer/installer.dart';
+import 'package:flutter_desktop_installer/flutter_desktop_installer.dart';
+import 'package:flutter_desktop_installer/src/host/platform.dart';
+import 'package:flutter_desktop_installer/src/installer/installer.dart';
 import 'package:test/test.dart';
 
 /// Mirrors [LinuxInstaller]'s .desktop value quoting: values are wrapped in
@@ -49,7 +49,7 @@ void main() {
 name: wiring_app
 flutter:
   uses-material-design: true
-flutter_install:
+flutter_desktop_installer:
   installPath: ${tmp.path}/dest
 ''');
       final homeDir = Directory('${tmp.path}/home')..createSync();

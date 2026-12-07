@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter_install_app/src/installer/installer.dart';
+import 'package:flutter_desktop_installer/src/installer/installer.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
