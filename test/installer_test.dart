@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_desktop_installer/src/installer/installer.dart';
@@ -65,6 +66,57 @@ class _FakeRunner {
       calls.any((c) =>
           c[0].endsWith(executableSuffix) &&
           c.skip(1).join(' ') == expectedArgs.join(' '));
+}
+
+/// Creates a minimal Windows bundle under [root] and returns it: one `*.exe`
+/// plus a `data` subdirectory (mirrors `flutter build windows` output).
+Directory _makeWindowsBundle(Directory root, String appName,
+    {String exe = 'myapp.exe'}) {
+  final bundle = Directory(p.join(root.path, 'bundle'))
+    ..createSync(recursive: true);
+  File(p.join(bundle.path, exe)).writeAsStringSync('MZ');
+  Directory(p.join(bundle.path, 'data')).createSync(recursive: true);
+  File(p.join(bundle.path, 'data', 'app.so')).writeAsStringSync('payload');
+  return bundle;
+}
+
+/// Decodes a `powershell -EncodedCommand` payload (base64 of UTF-16LE).
+String _decodeEncodedCommand(String encoded) {
+  final bytes = base64.decode(encoded);
+  final units = <int>[];
+  for (var i = 0; i + 1 < bytes.length; i += 2) {
+    units.add(bytes[i] | (bytes[i + 1] << 8));
+  }
+  return String.fromCharCodes(units);
+}
+
+/// Records `powershell` calls; on success, writes the shortcut file the
+/// decoded script would create (so the installer's post-check passes).
+class _FakePsRunner {
+  _FakePsRunner({this.fail = false});
+
+  /// When true, every call throws (simulates a missing/broken PowerShell).
+  final bool fail;
+
+  /// Recorded calls as `[executable, ...args]`.
+  final calls = <List<String>>[];
+
+  Future<ProcessResult> call(
+    String executable,
+    List<String> args, {
+    String? workingDirectory,
+  }) async {
+    calls.add([executable, ...args]);
+    if (fail) {
+      throw ProcessException(executable, args, 'fake failure', 1);
+    }
+    final script = _decodeEncodedCommand(args.last);
+    final match = RegExp(r"CreateShortcut\('(.+?)'\)").firstMatch(script);
+    if (match != null) {
+      File(match.group(1)!).writeAsStringSync('fake-lnk');
+    }
+    return ProcessResult(0, 0, '', '');
+  }
 }
 
 /// Mirrors [LinuxInstaller]'s .desktop value quoting: values are wrapped in
@@ -633,6 +685,230 @@ void main() {
         destDir: '${appsDir.path}/myapp',
       ));
       expect(await installer.isInstalled(), isTrue);
+    });
+  });
+
+  group('WindowsInstaller', () {
+    test(
+        'install copies the bundle tree (incl. data\\) and writes the shortcut',
+        () async {
+      final tmp = await _makeTempDir();
+      final bundle = _makeWindowsBundle(tmp, 'myapp');
+      final startMenu = Directory(p.join(tmp.path, 'StartMenu'));
+      final destDir = p.join(tmp.path, 'dest');
+      final runner = _FakePsRunner();
+      final installer = WindowsInstaller(
+        appName: 'myapp',
+        localAppDataDir: Directory(tmp.path),
+        startMenuDir: startMenu,
+        runner: runner.call,
+      );
+
+      final result = await installer.install(InstallInput(
+        bundlePath: bundle.path,
+        appName: 'myapp',
+        destDir: destDir,
+      ));
+
+      expect(result.destDir, destDir);
+      expect(result.wasUpdated, isFalse);
+      expect(await File(p.join(destDir, 'myapp.exe')).exists(), isTrue);
+      expect(await File(p.join(destDir, 'data', 'app.so')).exists(), isTrue);
+
+      // powershell ran with the expected shape and script.
+      expect(runner.calls, hasLength(1));
+      final call = runner.calls.single;
+      expect(call[0], 'powershell');
+      expect(call[1], '-NoProfile');
+      expect(call[2], '-NonInteractive');
+      expect(call[3], '-EncodedCommand');
+      final script = _decodeEncodedCommand(call[4]);
+      final lnk = p.join(startMenu.path, 'myapp.lnk');
+      expect(script, contains('WScript.Shell'));
+      expect(script, contains("CreateShortcut('$lnk')"));
+      expect(
+          script, contains("TargetPath = '${p.join(destDir, 'myapp.exe')}'"));
+      expect(script, contains("WorkingDirectory = '$destDir'"));
+      expect(script,
+          contains("IconLocation = '${p.join(destDir, 'myapp.exe')},0'"));
+
+      expect(result.launcherPath, lnk);
+      expect(await File(lnk).exists(), isTrue);
+    });
+
+    test('shortcut targets binaryName+.exe when that file exists', () async {
+      final tmp = await _makeTempDir();
+      final bundle = _makeWindowsBundle(tmp, 'myapp');
+      final startMenu = Directory(p.join(tmp.path, 'StartMenu'));
+      final runner = _FakePsRunner();
+      final installer = WindowsInstaller(
+        appName: 'myapp',
+        localAppDataDir: Directory(tmp.path),
+        startMenuDir: startMenu,
+        runner: runner.call,
+      );
+      final result = await installer.install(InstallInput(
+        bundlePath: bundle.path,
+        appName: 'My App',
+        binaryName: 'myapp',
+        destDir: p.join(tmp.path, 'dest'),
+      ));
+      final script = _decodeEncodedCommand(runner.calls.single[4]);
+      expect(script,
+          contains("TargetPath = '${p.join(tmp.path, 'dest', 'myapp.exe')}'"));
+      expect(result.launcherPath, isNotNull);
+    });
+
+    test(
+        'shortcut falls back to the first *.exe when binaryName+.exe is missing',
+        () async {
+      final tmp = await _makeTempDir();
+      final bundle = _makeWindowsBundle(tmp, 'myapp', exe: 'other_app.exe');
+      final startMenu = Directory(p.join(tmp.path, 'StartMenu'));
+      final runner = _FakePsRunner();
+      final installer = WindowsInstaller(
+        appName: 'myapp',
+        localAppDataDir: Directory(tmp.path),
+        startMenuDir: startMenu,
+        runner: runner.call,
+      );
+      await installer.install(InstallInput(
+        bundlePath: bundle.path,
+        appName: 'myapp',
+        binaryName: 'myapp',
+        destDir: p.join(tmp.path, 'dest'),
+      ));
+      final script = _decodeEncodedCommand(runner.calls.single[4]);
+      expect(
+          script,
+          contains(
+              "TargetPath = '${p.join(tmp.path, 'dest', 'other_app.exe')}'"));
+    });
+
+    test('PowerShell failure warns but install succeeds (launcherPath null)',
+        () async {
+      final tmp = await _makeTempDir();
+      final bundle = _makeWindowsBundle(tmp, 'myapp');
+      final warnings = StringBuffer();
+      final installer = WindowsInstaller(
+        appName: 'myapp',
+        localAppDataDir: Directory(tmp.path),
+        startMenuDir: Directory(p.join(tmp.path, 'StartMenu')),
+        runner: _FakePsRunner(fail: true).call,
+        logger: AppLogger(level: Level.WARNING, sink: warnings),
+      );
+      final result = await installer.install(InstallInput(
+        bundlePath: bundle.path,
+        appName: 'myapp',
+        destDir: p.join(tmp.path, 'dest'),
+      ));
+      expect(await Directory(p.join(tmp.path, 'dest')).exists(), isTrue);
+      expect(result.launcherPath, isNull);
+      expect(warnings.toString(), contains('Start Menu shortcut'));
+    });
+
+    test('isInstalled false before install, true after; wasUpdated on second',
+        () async {
+      final tmp = await _makeTempDir();
+      final bundle = _makeWindowsBundle(tmp, 'myapp');
+      final destDir = p.join(tmp.path, 'dest');
+      final installer = WindowsInstaller(
+        appName: 'myapp',
+        localAppDataDir: Directory(tmp.path),
+        startMenuDir: Directory(p.join(tmp.path, 'StartMenu')),
+        runner: _FakePsRunner().call,
+      );
+      expect(await installer.isInstalled(), isFalse);
+      final input = InstallInput(
+        bundlePath: bundle.path,
+        appName: 'myapp',
+        destDir: destDir,
+      );
+      expect((await installer.install(input)).wasUpdated, isFalse);
+      expect(await installer.isInstalled(), isTrue);
+      expect((await installer.install(input)).wasUpdated, isTrue);
+    });
+
+    test('uninstall removes dest and shortcut', () async {
+      final tmp = await _makeTempDir();
+      final bundle = _makeWindowsBundle(tmp, 'myapp');
+      final startMenu = Directory(p.join(tmp.path, 'StartMenu'));
+      final destDir = p.join(tmp.path, 'dest');
+      final installer = WindowsInstaller(
+        appName: 'myapp',
+        localAppDataDir: Directory(tmp.path),
+        startMenuDir: startMenu,
+        runner: _FakePsRunner().call,
+      );
+      final result = await installer.install(InstallInput(
+        bundlePath: bundle.path,
+        appName: 'myapp',
+        destDir: destDir,
+      ));
+      expect(await Directory(destDir).exists(), isTrue);
+      expect(await File(result.launcherPath!).exists(), isTrue);
+
+      await installer.uninstall();
+
+      expect(await Directory(destDir).exists(), isFalse);
+      expect(await File(result.launcherPath!).exists(), isFalse);
+    });
+
+    test('bundle without an .exe is rejected', () async {
+      final tmp = await _makeTempDir();
+      final notABundle = Directory(p.join(tmp.path, 'plain'))
+        ..createSync(recursive: true);
+      File(p.join(notABundle.path, 'junk.txt')).writeAsStringSync('x');
+      final installer = WindowsInstaller(
+        appName: 'myapp',
+        localAppDataDir: Directory(tmp.path),
+        startMenuDir: Directory(p.join(tmp.path, 'StartMenu')),
+        runner: _FakePsRunner().call,
+      );
+      await expectLater(
+        installer.install(InstallInput(
+          bundlePath: notABundle.path,
+          appName: 'myapp',
+          destDir: p.join(tmp.path, 'dest'),
+        )),
+        throwsA(isA<ArgumentError>()),
+      );
+    });
+
+    test('empty/dangerous destDir is rejected', () async {
+      final tmp = await _makeTempDir();
+      final bundle = _makeWindowsBundle(tmp, 'myapp');
+      final installer = WindowsInstaller(
+        appName: 'myapp',
+        localAppDataDir: Directory(tmp.path),
+        startMenuDir: Directory(p.join(tmp.path, 'StartMenu')),
+        runner: _FakePsRunner().call,
+      );
+      InstallInput inputWithDest(String dest) => InstallInput(
+            bundlePath: bundle.path,
+            appName: 'myapp',
+            destDir: dest,
+          );
+
+      await expectLater(
+          installer.install(inputWithDest('')), throwsA(isA<ArgumentError>()));
+      await expectLater(
+          installer.install(inputWithDest('/')), throwsA(isA<ArgumentError>()));
+      await expectLater(
+          installer.install(inputWithDest(Directory.current.path)),
+          throwsA(isA<ArgumentError>()));
+      final home = Platform.environment['HOME'];
+      if (home != null && home.isNotEmpty) {
+        await expectLater(installer.install(inputWithDest(home)),
+            throwsA(isA<ArgumentError>()));
+      }
+      for (final key in const ['USERPROFILE', 'LOCALAPPDATA']) {
+        final value = Platform.environment[key];
+        if (value != null && value.isNotEmpty) {
+          await expectLater(installer.install(inputWithDest(value)),
+              throwsA(isA<ArgumentError>()));
+        }
+      }
     });
   });
 }

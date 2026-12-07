@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_desktop_installer/flutter_desktop_installer.dart';
 import 'package:flutter_desktop_installer/src/host/platform.dart';
 import 'package:flutter_desktop_installer/src/installer/installer.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 /// Mirrors [LinuxInstaller]'s .desktop value quoting: values are wrapped in
@@ -182,14 +184,93 @@ flutter_desktop_installer:
       expect(out.toString(), isNot(contains('Launcher:')));
     });
 
-    test('unsupported platform (windows) exits 69 naming the platform',
+    test(
+        'Windows host: builds the windows target, installs the bundle and shortcut',
         () async {
+      final tmp = Directory.systemTemp.createTempSync('runner_windows_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final projectDir = Directory('${tmp.path}/project')..createSync();
+      File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
+name: win_app
+flutter:
+  uses-material-design: true
+flutter_desktop_installer:
+  installPath: ${tmp.path}/dest
+''');
+      final startMenu = Directory(p.join(tmp.path, 'StartMenu'));
+      final calls = <List<String>>[];
+
+      Future<ProcessResult> fakeRunner(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+      }) async {
+        calls.add([executable, ...args]);
+        if (executable == 'powershell') {
+          // Decode the -EncodedCommand payload (base64 UTF-16LE) and write
+          // the shortcut the script would create.
+          final bytes = base64.decode(args.last);
+          final units = <int>[];
+          for (var i = 0; i + 1 < bytes.length; i += 2) {
+            units.add(bytes[i] | (bytes[i + 1] << 8));
+          }
+          final script = String.fromCharCodes(units);
+          final match = RegExp(r"CreateShortcut\('(.+?)'\)").firstMatch(script);
+          if (match != null) {
+            File(match.group(1)!).writeAsStringSync('fake-lnk');
+          }
+          return ProcessResult(0, 0, '', '');
+        }
+        // Simulate `flutter build windows`: emit the bundle on disk and
+        // report it the way the flutter CLI does (pointing at the exe).
+        final bundle = Directory(p.join(
+            projectDir.path, 'build', 'windows', 'x64', 'runner', 'Release'))
+          ..createSync(recursive: true);
+        Directory(p.join(bundle.path, 'data')).createSync(recursive: true);
+        File(p.join(bundle.path, 'win_app.exe')).writeAsStringSync('MZ');
+        File(p.join(bundle.path, 'data', 'app.so'))
+            .writeAsStringSync('payload');
+        return ProcessResult(
+            0, 0, '✓ Built ${p.join(bundle.path, 'win_app.exe')} (x64).\n', '');
+      }
+
+      final out = StringBuffer();
       final err = StringBuffer();
-      final runner = CliRunner(stderr: err, hostPlatform: PlatformKind.windows);
-      expect(await runner.run(['install']), 69);
-      expect(err.toString(), contains('Windows'));
-      expect(await runner.run(['doctor']), 69);
-      expect(await runner.run(['uninstall']), 69);
+      final runner = CliRunner(
+        stdout: out,
+        stderr: err,
+        processRunner: fakeRunner,
+        installerFactory: (appName) => WindowsInstaller(
+          appName: appName,
+          localAppDataDir: Directory(tmp.path),
+          startMenuDir: startMenu,
+          runner: fakeRunner,
+        ),
+        // The wiring test simulates a Windows host on any CI platform.
+        hostPlatform: PlatformKind.windows,
+      );
+
+      final originalCwd = Directory.current;
+      Directory.current = projectDir;
+      try {
+        expect(await runner.run(['install']), 0, reason: err.toString());
+      } finally {
+        Directory.current = originalCwd;
+      }
+
+      // The build targeted the windows platform.
+      expect(
+          calls.any((a) => a[0] == 'flutter' && a.contains('windows')), isTrue,
+          reason: 'calls: $calls');
+      // The bundle landed in the install destination, shortcut created.
+      expect(
+          await File(p.join(tmp.path, 'dest', 'win_app.exe')).exists(), isTrue);
+      expect(await File(p.join(tmp.path, 'dest', 'data', 'app.so')).exists(),
+          isTrue);
+      expect(
+          await File(p.join(startMenu.path, 'win_app.lnk')).exists(), isTrue);
+      expect(out.toString(), contains('Installed win_app'));
+      expect(out.toString(), contains('Launcher:'));
     });
   });
 }

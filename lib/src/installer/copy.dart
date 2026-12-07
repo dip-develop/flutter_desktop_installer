@@ -33,7 +33,7 @@ Future<void> copyDirectory(Directory source, Directory dest) async {
 
 /// Rejects paths that are dangerous to copy over or delete: empty, `/`,
 /// `$HOME`, the current working directory, or (on Windows) a drive root
-/// such as `C:\`.
+/// such as `C:\`, `%USERPROFILE%`, or `%LOCALAPPDATA%`.
 ///
 /// Throws [ArgumentError] when [path] is dangerous.
 void guardDestPath(String path) {
@@ -53,6 +53,14 @@ void guardDestPath(String path) {
     // Drive roots (C:\, D:\, ...) are as dangerous as POSIX `/`.
     for (var code = 0x41; code <= 0x5A; code++) {
       dangerous.add(p.normalize('${String.fromCharCode(code)}:\\'));
+    }
+    // The Windows user profile and per-user app data are as dangerous as
+    // POSIX `$HOME` (env vars are null on POSIX hosts → no change there).
+    for (final key in const ['USERPROFILE', 'LOCALAPPDATA']) {
+      final value = Platform.environment[key];
+      if (value != null && value.trim().isNotEmpty) {
+        dangerous.add(p.normalize(p.absolute(value.trim())));
+      }
     }
   }
   if (dangerous.contains(resolved)) {
