@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../host/platform.dart';
+
 /// Configuration model for the `flutter_desktop_installer:` section in
 /// pubspec.yaml. The legacy `flutter_install:` key is still accepted (see
 /// [fromYaml]).
@@ -72,20 +74,35 @@ class FlutterInstallConfig {
 
   /// Resolves the install destination directory for [appName].
   ///
-  /// Precedence: [installPath] > [dest] >
-  /// `$HOME/.local/share/<installFolderName>` >
-  /// `$HOME/.local/share/<appName>`.
+  /// Precedence: [installPath] > [dest] > platform default:
+  /// - linux (default): `$HOME/.local/share/<installFolderName>` >
+  ///   `$HOME/.local/share/<appName>`
+  /// - macos: `$HOME/Applications/<appName>` (the `.app` suffix is added by
+  ///   the macOS installer; see [MacOSInstaller])
   ///
+  /// [platform] selects the default layout and defaults to [PlatformKind.linux].
   /// [homeDir] overrides `$HOME` (useful in tests); it falls back to the
   /// `HOME` environment variable, then `'.'`.
-  String resolveDest({String? homeDir, required String appName}) {
+  String resolveDest({
+    String? homeDir,
+    required String appName,
+    PlatformKind? platform,
+  }) {
     if (installPath != null) return installPath!;
     if (dest != null) return dest!;
-    final shareDir = p.join(_home(homeDir), '.local', 'share');
-    if (installFolderName != null) {
-      return p.join(shareDir, installFolderName!);
+    final home = _home(homeDir);
+    switch (platform ?? PlatformKind.linux) {
+      case PlatformKind.macos:
+        return p.join(home, 'Applications', appName);
+      case PlatformKind.linux:
+      case PlatformKind.windows:
+        // Windows is not supported yet; keep the Linux layout as a placeholder.
+        final shareDir = p.join(home, '.local', 'share');
+        if (installFolderName != null) {
+          return p.join(shareDir, installFolderName!);
+        }
+        return p.join(shareDir, appName);
     }
-    return p.join(shareDir, appName);
   }
 
   /// Resolves the directory that holds `.desktop` launchers:
