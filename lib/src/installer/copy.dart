@@ -1,0 +1,156 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
+import '../reporting/logger.dart';
+
+/// Recursively copies [source] into [dest].
+///
+/// Symlinks are recreated as symlinks pointing at the same target
+/// (never traversed). Directories are created as needed.
+Future<void> copyDirectory(Directory source, Directory dest) async {
+  if (!dest.existsSync()) {
+    dest.createSync(recursive: true);
+  }
+  // followLinks: false so symlinks are copied as symlinks, not traversed.
+  for (final entity in source.listSync(recursive: true, followLinks: false)) {
+    final relative = p.relative(entity.path, from: source.path);
+    final target = p.join(dest.path, relative);
+    if (entity is Link) {
+      // Recreate the symlink pointing at the same target.
+      Link(target).createSync(entity.targetSync(), recursive: true);
+    } else if (entity is Directory) {
+      Directory(target).createSync(recursive: true);
+    } else if (entity is File) {
+      final parent = Directory(p.dirname(target));
+      if (!parent.existsSync()) {
+        parent.createSync(recursive: true);
+      }
+      await entity.copy(target);
+    }
+  }
+}
+
+/// Rejects paths that are dangerous to copy over or delete: empty, `/`,
+/// `$HOME`, the current working directory, or (on Windows) a drive root
+/// such as `C:\`.
+///
+/// Throws [ArgumentError] when [path] is dangerous.
+void guardDestPath(String path) {
+  final trimmed = path.trim();
+  if (trimmed.isEmpty) {
+    throw ArgumentError('refusing to use empty destination path');
+  }
+  final resolved = p.normalize(p.absolute(trimmed));
+  final home = Platform.environment['HOME'];
+  final dangerous = <String>{
+    '/',
+    if (home != null && home.trim().isNotEmpty)
+      p.normalize(p.absolute(home.trim())),
+    p.normalize(p.absolute(Directory.current.path)),
+  };
+  if (Platform.isWindows) {
+    // Drive roots (C:\, D:\, ...) are as dangerous as POSIX `/`.
+    for (var code = 0x41; code <= 0x5A; code++) {
+      dangerous.add(p.normalize('${String.fromCharCode(code)}:\\'));
+    }
+  }
+  if (dangerous.contains(resolved)) {
+    throw ArgumentError('refusing to use dangerous destination: $path');
+  }
+}
+
+/// Removes leftover `<destDir>.staging-*`/`<destDir>.previous-*` directories
+/// in the destination's parent (best-effort; warns via [logger] on failure).
+Future<void> purgeStaleDirs(String destDir, AppLogger logger) async {
+  final parent = Directory(p.dirname(p.normalize(p.absolute(destDir))));
+  if (!parent.existsSync()) return;
+  for (final entity in parent.listSync()) {
+    if (entity is! Directory) continue;
+    final base = p.basename(entity.path);
+    if (!base.contains('.staging-') && !base.contains('.previous-')) {
+      continue;
+    }
+    try {
+      await entity.delete(recursive: true);
+    } catch (e) {
+      logger.warning('Failed to purge stale directory ${entity.path}: $e');
+    }
+  }
+}
+
+/// Installs [bundlePath] at [destDir] with a staging copy and an atomic swap.
+///
+/// The bundle is first copied into a sibling `<destDir>.staging-<token>`
+/// directory; [finalize] then runs against the staging directory (platform
+/// specific post-copy work, e.g. writing a launcher or an icon). Only once
+/// everything succeeded is the old destination moved aside
+/// (`<destDir>.previous-<token>`) and the staging directory renamed into
+/// place — so a failed install never destroys a working one. A failed swap
+/// rolls the previous destination back; removing it afterwards is
+/// best-effort. On any failure the staging directory is cleaned up.
+///
+/// Throws whatever the copy/finalize/swap throws (after cleanup); dangerous
+/// destinations are rejected with an [ArgumentError] via [guardDestPath].
+Future<void> stageAndSwap({
+  required String bundlePath,
+  required String destDir,
+  required AppLogger logger,
+  Future<void> Function(String stagingPath)? finalize,
+}) async {
+  guardDestPath(destDir);
+  final dest = Directory(destDir);
+  await purgeStaleDirs(destDir, logger);
+
+  final token = '$pid-${DateTime.now().microsecondsSinceEpoch}';
+  final staging = Directory('$destDir.staging-$token');
+  if (staging.existsSync()) {
+    await staging.delete(recursive: true);
+  }
+  try {
+    await copyDirectory(Directory(bundlePath), staging);
+    if (finalize != null) {
+      await finalize(staging.path);
+    }
+
+    // Swap: move the old dest aside, put staging in place. Only a failed
+    // rename is rolled back; removing the old copy afterwards is
+    // best-effort (a failure there must not break a good install).
+    Directory? previous;
+    if (dest.existsSync()) {
+      previous = Directory('$destDir.previous-$token');
+      await dest.rename(previous.path);
+    }
+    try {
+      await staging.rename(destDir);
+    } catch (_) {
+      if (previous != null) {
+        try {
+          if (await previous.exists()) {
+            await previous.rename(destDir);
+          }
+        } catch (restoreError) {
+          logger.warning('Failed to restore previous install at '
+              '${previous.path}: $restoreError');
+        }
+      }
+      rethrow;
+    }
+    if (previous != null) {
+      try {
+        await previous.delete(recursive: true);
+      } catch (e) {
+        logger.warning('Failed to remove old install ${previous.path}: $e');
+      }
+    }
+  } catch (_) {
+    if (staging.existsSync()) {
+      try {
+        await staging.delete(recursive: true);
+      } catch (e) {
+        logger.warning('Failed to clean up staging directory: $e');
+      }
+    }
+    rethrow;
+  }
+}
