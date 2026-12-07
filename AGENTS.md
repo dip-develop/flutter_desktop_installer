@@ -13,7 +13,9 @@
 
 ## Architecture
 
-See `lib/src/README.md`. CLI uses `package:args`; subcommands are stubbed.
+See `lib/src/README.md`. CLI uses `package:args`; the doctor/info/install/
+update/uninstall subcommands are wired for Linux (process runner and installer
+factory are injectable for testing).
 
 ## Local-only policy
 

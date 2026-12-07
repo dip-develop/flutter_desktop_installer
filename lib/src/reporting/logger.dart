@@ -1,24 +1,24 @@
-import 'dart:io';
-
 import 'package:logging/logging.dart' as logging;
 
 /// A thin wrapper over [package:logging] for flutter_install_app.
 ///
 /// Logs messages via a [logging.Logger] and optionally also writes them to a
-/// [StringSink] sink (defaults to stdout) — useful for tests and capturing
-/// output.
+/// [StringSink] sink — useful for tests and capturing output.
 class AppLogger {
   /// Creates an [AppLogger].
   ///
-  /// [level] sets the minimum level emitted by the underlying logger
-  /// (defaults to [logging.Level.INFO]). [sink], when provided, receives each
-  /// logged message via [StringSink.writeln]; when omitted, output goes to
-  /// stdout.
+  /// [level] sets the minimum level emitted (defaults to [logging.Level.INFO])
+  /// by filtering records manually. [sink], when provided, receives each
+  /// logged message via [StringSink.writeln]; when omitted, messages are
+  /// dropped after being logged (quiet by default, suitable for library use —
+  /// CLI output is written to its own sinks, not through this logger).
   AppLogger({logging.Level level = logging.Level.INFO, StringSink? sink})
-      : _logger = logging.Logger('flutter_install_app')..level = level,
-        _sink = sink;
+      : _logger = logging.Logger('flutter_install_app'),
+        _sink = sink,
+        _minLevel = level;
 
   final logging.Logger _logger;
+  final logging.Level _minLevel;
   final StringSink? _sink;
 
   /// Logs [message] at info level.
@@ -37,7 +37,8 @@ class AppLogger {
   void debug(String message) => _log(logging.Level.FINEST, message);
 
   void _log(logging.Level level, String message) {
+    if (level.value < _minLevel.value) return;
     _logger.log(level, message);
-    (_sink ?? stdout).writeln(message);
+    _sink?.writeln(message);
   }
 }

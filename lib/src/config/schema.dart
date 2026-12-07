@@ -1,3 +1,7 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
 /// Configuration model for the `flutter_install:` section in pubspec.yaml.
 class FlutterInstallConfig {
   /// Optional human-readable app name override.
@@ -57,6 +61,33 @@ class FlutterInstallConfig {
     final s = value.toString().trim();
     return s.isEmpty ? null : s;
   }
+
+  /// Resolves the install destination directory for [appName].
+  ///
+  /// Precedence: [installPath] > [dest] >
+  /// `$HOME/.local/share/<installFolderName>` >
+  /// `$HOME/.local/share/<appName>`.
+  ///
+  /// [homeDir] overrides `$HOME` (useful in tests); it falls back to the
+  /// `HOME` environment variable, then `'.'`.
+  String resolveDest({String? homeDir, required String appName}) {
+    if (installPath != null) return installPath!;
+    if (dest != null) return dest!;
+    final shareDir = p.join(_home(homeDir), '.local', 'share');
+    if (installFolderName != null) {
+      return p.join(shareDir, installFolderName!);
+    }
+    return p.join(shareDir, appName);
+  }
+
+  /// Resolves the directory that holds `.desktop` launchers:
+  /// `$HOME/.local/share/applications`. Shared by install and uninstall so
+  /// both agree on where the launcher lives.
+  String resolveLauncherDir({String? homeDir}) =>
+      p.join(_home(homeDir), '.local', 'share', 'applications');
+
+  static String _home(String? homeDir) =>
+      homeDir ?? Platform.environment['HOME'] ?? '.';
 
   @override
   String toString() =>
