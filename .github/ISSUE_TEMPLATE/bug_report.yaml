@@ -15,4 +15,4 @@ body:
   - type: input
     id: version
     attributes:
-      label: flutter_install_app version
+      label: flutter_desktop_installer version

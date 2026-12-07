@@ -11,7 +11,7 @@ import '../installer/installer.dart';
 import '../prerequisites/doctor.dart';
 import '../version.dart';
 
-/// The CLI runner for flutter_install_app.
+/// The CLI runner for flutter_desktop_installer.
 ///
 /// Subcommands are wired for Linux; other platforms print "Linux-only for now"
 /// and return 69. Output goes through the injected [stdout]/[stderr] sinks
@@ -36,7 +36,7 @@ class CliRunner extends CommandRunner<int> {
             installerFactory ?? ((appName) => LinuxInstaller(appName: appName)),
         _hostPlatform = hostPlatform,
         super(
-          'flutter_install_app',
+          'flutter_desktop_installer',
           'Build and install a Flutter desktop app locally.',
         ) {
     argParser.addFlag(
@@ -109,7 +109,7 @@ class CliRunner extends CommandRunner<int> {
       return 0;
     }
     if (topLevelResults.flag('version')) {
-      _stdout.writeln('flutter_install_app $packageVersion');
+      _stdout.writeln('flutter_desktop_installer $packageVersion');
       return 0;
     }
     return await super.runCommand(topLevelResults);

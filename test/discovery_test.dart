@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter_install_app/src/discovery/project.dart';
+import 'package:flutter_desktop_installer/src/discovery/project.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -49,13 +49,13 @@ name: plain_package
     expect(project, isNull);
   });
 
-  test('parses flutter_install section', () async {
+  test('parses flutter_desktop_installer section', () async {
     final root = await _makeTempDir();
     await _writePubspec(root, '''
 name: my_app
 flutter:
   uses-material-design: true
-flutter_install:
+flutter_desktop_installer:
   installFolderName: MyApp
   installPath: /opt/myapp
   appName: Pretty Name
@@ -66,6 +66,21 @@ flutter_install:
     expect(project!.config.installFolderName, 'MyApp');
     expect(project.config.installPath, '/opt/myapp');
     expect(project.config.appName, 'Pretty Name');
+  });
+
+  test('falls back to the legacy flutter_install section', () async {
+    final root = await _makeTempDir();
+    await _writePubspec(root, '''
+name: my_app
+flutter:
+  uses-material-design: true
+flutter_install:
+  installFolderName: LegacyApp
+''');
+
+    final project = FlutterProject.find(startDir: root);
+    expect(project, isNotNull);
+    expect(project!.config.installFolderName, 'LegacyApp');
   });
 
   test('appName falls back to pubspec name, then directory name', () async {

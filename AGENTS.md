@@ -3,7 +3,7 @@
 ## Conventions
 
 - Pure Dart (no Flutter dependency). Dart SDK `>=3.4.0 <4.0.0`.
-- Files under `lib/src/` are private; public API lives in `lib/flutter_install_app.dart`.
+- Files under `lib/src/` are private; public API lives in `lib/flutter_desktop_installer.dart`.
 
 ## Commands
 

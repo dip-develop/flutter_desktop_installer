@@ -1,5 +1,5 @@
-/// Public API for flutter_install_app.
-library flutter_install_app;
+/// Public API for flutter_desktop_installer.
+library;
 
 export 'src/cli/runner.dart';
 export 'src/version.dart';

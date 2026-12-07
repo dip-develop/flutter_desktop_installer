@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter_install_app/src/prerequisites/doctor.dart';
+import 'package:flutter_desktop_installer/src/prerequisites/doctor.dart';
 import 'package:test/test.dart';
 
 void main() {

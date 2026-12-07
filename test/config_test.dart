@@ -1,4 +1,4 @@
-import 'package:flutter_install_app/src/config/schema.dart';
+import 'package:flutter_desktop_installer/src/config/schema.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -37,6 +37,23 @@ void main() {
         installFolderName: 'MyApp',
       );
       expect(cfg.resolveDest(homeDir: home, appName: 'myapp'), '/opt/full');
+    });
+  });
+
+  group('FlutterInstallConfig.fromYaml', () {
+    test('prefers flutter_desktop_installer over the legacy key', () {
+      final cfg = FlutterInstallConfig.fromYaml({
+        'flutter_desktop_installer': {'appName': 'New'},
+        'flutter_install': {'appName': 'Legacy'},
+      });
+      expect(cfg.appName, 'New');
+    });
+
+    test('falls back to the legacy flutter_install key', () {
+      final cfg = FlutterInstallConfig.fromYaml({
+        'flutter_install': {'appName': 'Legacy'},
+      });
+      expect(cfg.appName, 'Legacy');
     });
   });
 

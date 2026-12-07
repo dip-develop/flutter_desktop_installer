@@ -1,7 +1,7 @@
-# flutter_install_app
+# flutter_desktop_installer
 
-[![CI](https://github.com/dip-develop/flutter_install_app/actions/workflows/ci.yaml/badge.svg)](https://github.com/dip-develop/flutter_install_app/actions/workflows/ci.yaml)
-[![pub version](https://img.shields.io/pub/v/flutter_install_app.svg)](https://pub.dev/packages/flutter_install_app)
+[![CI](https://github.com/dip-develop/flutter_desktop_installer/actions/workflows/ci.yaml/badge.svg)](https://github.com/dip-develop/flutter_desktop_installer/actions/workflows/ci.yaml)
+[![pub version](https://img.shields.io/pub/v/flutter_desktop_installer.svg)](https://pub.dev/packages/flutter_desktop_installer)
 
 A pure-Dart CLI that builds a Flutter desktop app and installs it **locally**
 into the host OS — copy the `flutter build` bundle to a platform-local
@@ -25,17 +25,17 @@ AppImage, flatpak, deb, rpm, MSI).
 
 ## Installation
 
-Activate from [pub.dev](https://pub.dev/packages/flutter_install_app):
+Activate from [pub.dev](https://pub.dev/packages/flutter_desktop_installer):
 
 ```sh
-dart pub global activate flutter_install_app
+dart pub global activate flutter_desktop_installer
 ```
 
 Or from a local checkout (development):
 
 ```sh
-git clone https://github.com/dip-develop/flutter_install_app.git
-cd flutter_install_app
+git clone https://github.com/dip-develop/flutter_desktop_installer.git
+cd flutter_desktop_installer
 dart pub global activate --source path .
 ```
 
@@ -48,7 +48,7 @@ Run from inside (or above) a Flutter project directory:
 
 ```sh
 cd my_flutter_app
-flutter_install_app install
+flutter_desktop_installer install
 ```
 
 Global flags: `--help` / `-h`, `--version` / `-v`.
@@ -58,7 +58,7 @@ Global flags: `--help` / `-h`, `--version` / `-v`.
 Check prerequisites (Flutter SDK availability and `flutter doctor`):
 
 ```sh
-flutter_install_app doctor
+flutter_desktop_installer doctor
 ```
 
 ```text
@@ -71,7 +71,7 @@ flutter_doctor: ok - exit code 0
 Show the detected project and its resolved configuration:
 
 ```sh
-flutter_install_app info
+flutter_desktop_installer info
 ```
 
 ```text
@@ -86,7 +86,7 @@ Config: appName=(default), icon=assets/icon.png, dest=(none), installFolderName=
 Build (`flutter build linux`) and install the app locally:
 
 ```sh
-flutter_install_app install
+flutter_desktop_installer install
 ```
 
 ```text
@@ -99,7 +99,7 @@ Launcher: /home/user/.local/share/applications/my_app.desktop
 Rebuild and update an existing installation in place:
 
 ```sh
-flutter_install_app update
+flutter_desktop_installer update
 ```
 
 ```text
@@ -112,7 +112,7 @@ Launcher: /home/user/.local/share/applications/my_app.desktop
 Remove the installed bundle and its `.desktop` launcher:
 
 ```sh
-flutter_install_app uninstall
+flutter_desktop_installer uninstall
 ```
 
 ```text
@@ -130,16 +130,20 @@ Uninstalled my_app
 
 ## Configuration
 
-Add an optional `flutter_install:` section to your project's `pubspec.yaml`:
+Add an optional `flutter_desktop_installer:` section to your project's
+`pubspec.yaml`:
 
 ```yaml
-flutter_install:
+flutter_desktop_installer:
   appName: my_app              # app/launcher name override
   icon: assets/icon.png        # icon to use for the launcher
   installFolderName: my_app    # folder created under ~/.local/share
   installPath: ~/.local/share/my_app   # full destination override
   dest: /opt/my_app            # destination placeholder
 ```
+
+The legacy `flutter_install:` key is still accepted as a fallback
+(deprecated); the new key wins when both are present.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
@@ -180,8 +184,8 @@ dart analyze --fatal-warnings
 dart test
 ```
 
-`bin/flutter_install_app.dart` is a thin entrypoint; the public API lives in
-`lib/flutter_install_app.dart` (`CliRunner`, `packageVersion`,
+`bin/flutter_desktop_installer.dart` is a thin entrypoint; the public API lives
+in `lib/flutter_desktop_installer.dart` (`CliRunner`, `packageVersion`,
 `FlutterInstallConfig`); implementation lives in private `lib/src/` modules
 (cli, config, discovery, host, prerequisites, builder, installer, reporting)
 with injectable process runner and installer factory for testing. See

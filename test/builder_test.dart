@@ -1,9 +1,9 @@
 import 'dart:io';
 
-import 'package:flutter_install_app/src/builder/builder.dart';
-import 'package:flutter_install_app/src/config/schema.dart';
-import 'package:flutter_install_app/src/discovery/project.dart';
-import 'package:flutter_install_app/src/host/platform.dart';
+import 'package:flutter_desktop_installer/src/builder/builder.dart';
+import 'package:flutter_desktop_installer/src/config/schema.dart';
+import 'package:flutter_desktop_installer/src/discovery/project.dart';
+import 'package:flutter_desktop_installer/src/host/platform.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
