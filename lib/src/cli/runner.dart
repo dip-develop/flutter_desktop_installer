@@ -192,7 +192,7 @@ class _DoctorCommand extends _SupportedCommand {
   FutureOr<int> run() async {
     final platform = _requireSupported();
     if (platform == null) return 69;
-    final report = await Doctor(runner: _runner).run();
+    final report = await Doctor(runner: _runner).run(platform: platform);
     for (final check in report.checks) {
       _stdout.writeln(
           '${check.name}: ${check.ok ? 'ok' : 'FAIL'} - ${check.detail}');

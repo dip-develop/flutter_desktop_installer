@@ -1,7 +1,41 @@
 import 'dart:io';
 
+import 'package:flutter_desktop_installer/src/host/platform.dart';
 import 'package:flutter_desktop_installer/src/prerequisites/doctor.dart';
 import 'package:test/test.dart';
+
+/// Runner that satisfies every macOS prerequisite check.
+Future<ProcessResult> macOsOkRunner(
+  String executable,
+  List<String> args, {
+  String? workingDirectory,
+}) async {
+  switch (executable) {
+    case 'flutter':
+      return ProcessResult(0, 0, 'Flutter 3.35.0\n', '');
+    case 'xcode-select':
+      return ProcessResult(0, 0, '/Library/Developer/CommandLineTools\n', '');
+    case 'cmake':
+      return ProcessResult(0, 0, 'cmake version 3.28.1\n\nCMake ...\n', '');
+    case 'ninja':
+      return ProcessResult(0, 0, '1.11.1\n', '');
+  }
+  return ProcessResult(0, 127, '', '');
+}
+
+/// Runner that throws for [missing], delegating everything else to
+/// [macOsOkRunner].
+Future<ProcessResult> macOsMissingRunner(
+  String missing,
+  String executable,
+  List<String> args, {
+  String? workingDirectory,
+}) async {
+  if (executable == missing) {
+    throw StateError('Process.run failed: $missing not found');
+  }
+  return macOsOkRunner(executable, args, workingDirectory: workingDirectory);
+}
 
 void main() {
   Future<ProcessResult> okRunner(
@@ -12,42 +46,103 @@ void main() {
     return ProcessResult(0, 0, 'Flutter 3.35.0\n', '');
   }
 
-  test('all checks ok', () async {
-    final report = await Doctor(runner: okRunner).run();
-    expect(report.checks.length, 2);
-    expect(report.passed, true);
-    expect(report.exitCode, 0);
-    expect(report.checks[0].ok, true);
-    expect(report.checks[0].detail, '3.35');
+  group('linux', () {
+    test('all checks ok', () async {
+      final report =
+          await Doctor(runner: okRunner).run(platform: PlatformKind.linux);
+      expect(report.checks.length, 2);
+      expect(report.checks.map((c) => c.name), ['flutter', 'flutter_doctor']);
+      expect(report.passed, true);
+      expect(report.exitCode, 0);
+      expect(report.checks[0].ok, true);
+      expect(report.checks[0].detail, '3.35');
+    });
+
+    test('flutter absent', () async {
+      Future<ProcessResult> absent(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+      }) async {
+        return ProcessResult(0, 127, '', '');
+      }
+
+      final report =
+          await Doctor(runner: absent).run(platform: PlatformKind.linux);
+      expect(report.checks[0].ok, false);
+      expect(report.passed, false);
+      expect(report.exitCode, 1);
+    });
+
+    test('exception in runner does not crash', () async {
+      Future<ProcessResult> throwing(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+      }) async {
+        throw StateError('Process.run failed: flutter not found');
+      }
+
+      final report =
+          await Doctor(runner: throwing).run(platform: PlatformKind.linux);
+      expect(report.checks[0].ok, false);
+      expect(report.passed, false);
+      expect(report.exitCode, 1);
+    });
   });
 
-  test('flutter absent', () async {
-    Future<ProcessResult> absent(
-      String executable,
-      List<String> args, {
-      String? workingDirectory,
-    }) async {
-      return ProcessResult(0, 127, '', '');
-    }
+  group('macos', () {
+    test('all checks ok: flutter + native toolchain', () async {
+      final report =
+          await Doctor(runner: macOsOkRunner).run(platform: PlatformKind.macos);
+      expect(report.checks.length, 4);
+      expect(report.checks.map((c) => c.name),
+          ['flutter', 'xcode-select', 'cmake', 'ninja']);
+      expect(report.passed, true);
+      expect(report.exitCode, 0);
+      expect(report.checks[1].detail, '/Library/Developer/CommandLineTools');
+      expect(report.checks[2].detail, 'cmake version 3.28.1');
+      expect(report.checks[3].detail, '1.11.1');
+    });
 
-    final report = await Doctor(runner: absent).run();
-    expect(report.checks[0].ok, false);
-    expect(report.passed, false);
-    expect(report.exitCode, 1);
-  });
+    test('xcode-select missing fails that check only', () async {
+      final report = await Doctor(
+        runner: (executable, args, {workingDirectory}) => macOsMissingRunner(
+            'xcode-select', executable, args,
+            workingDirectory: workingDirectory),
+      ).run(platform: PlatformKind.macos);
+      expect(report.checks.length, 4);
+      expect(report.checks[0].ok, true);
+      expect(report.checks[1].ok, false);
+      expect(report.checks[1].detail, 'not found');
+      expect(report.checks[2].ok, true);
+      expect(report.checks[3].ok, true);
+      expect(report.passed, false);
+      expect(report.exitCode, 1);
+    });
 
-  test('exception in runner does not crash', () async {
-    Future<ProcessResult> throwing(
-      String executable,
-      List<String> args, {
-      String? workingDirectory,
-    }) async {
-      throw StateError('Process.run failed: flutter not found');
-    }
+    test('cmake and ninja missing fail those checks only', () async {
+      Future<ProcessResult> runner(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+      }) async {
+        if (executable == 'cmake' || executable == 'ninja') {
+          return ProcessResult(0, 127, '', '');
+        }
+        return macOsOkRunner(executable, args,
+            workingDirectory: workingDirectory);
+      }
 
-    final report = await Doctor(runner: throwing).run();
-    expect(report.checks[0].ok, false);
-    expect(report.passed, false);
-    expect(report.exitCode, 1);
+      final report =
+          await Doctor(runner: runner).run(platform: PlatformKind.macos);
+      expect(report.checks.length, 4);
+      expect(report.checks[0].ok, true);
+      expect(report.checks[1].ok, true);
+      expect(report.checks[2].ok, false);
+      expect(report.checks[3].ok, false);
+      expect(report.passed, false);
+      expect(report.exitCode, 1);
+    });
   });
 }
