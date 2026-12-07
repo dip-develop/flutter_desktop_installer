@@ -51,10 +51,13 @@ class DoctorReport {
 
 /// Checks prerequisites such as the Flutter SDK and `flutter doctor`.
 ///
-/// The check set depends on the target platform: Linux (and the Windows
-/// placeholder) check the Flutter SDK and `flutter doctor`; macOS
-/// additionally checks the native build toolchain (Xcode command line
-/// tools, CMake and Ninja), which `flutter build macos` requires.
+/// The check set depends on the target platform: Linux and Windows check
+/// the Flutter SDK and `flutter doctor`. On Windows, `flutter doctor`
+/// covers the VS 2022 "Desktop development with C++" toolchain, so there
+/// are deliberately no PATH checks for CMake or Ninja — Flutter uses the
+/// VS-bundled CMake/Ninja, not whatever is on PATH. macOS additionally
+/// checks the native build toolchain (Xcode command line tools, CMake and
+/// Ninja), which `flutter build macos` requires.
 class Doctor {
   /// Creates a doctor. Optionally injects a [runner] for testing; defaults
   /// to [Process.run].
@@ -76,12 +79,18 @@ class Doctor {
     final kind = platform ?? _detectHost();
     final checks = <DoctorCheck>[];
     checks.add(await _checkFlutter(effective));
-    if (kind == PlatformKind.macos) {
-      checks.add(await _checkXcodeSelect(effective));
-      checks.add(await _checkVersionedTool(effective, 'cmake'));
-      checks.add(await _checkVersionedTool(effective, 'ninja'));
-    } else {
-      checks.add(await _checkDoctor(effective));
+    switch (kind) {
+      case PlatformKind.macos:
+        checks.add(await _checkXcodeSelect(effective));
+        checks.add(await _checkVersionedTool(effective, 'cmake'));
+        checks.add(await _checkVersionedTool(effective, 'ninja'));
+      case PlatformKind.windows:
+        // `flutter doctor` covers the VS 2022 "Desktop development with
+        // C++" toolchain; no PATH cmake/ninja checks on Windows since
+        // Flutter uses the VS-bundled CMake.
+        checks.add(await _checkDoctor(effective));
+      case PlatformKind.linux:
+        checks.add(await _checkDoctor(effective));
     }
     return DoctorReport(checks);
   }
