@@ -159,11 +159,21 @@ abstract class _SupportedCommand extends Command<int> {
   String get description => _description;
 
   /// Returns the host platform when it is supported (Linux, macOS or
-  /// Windows); otherwise prints a message naming the platform and returns
-  /// null — the caller should return 69.
+  /// Windows); otherwise prints "unsupported platform" to stderr and
+  /// returns null — the caller should return 69.
   ///
   /// An unrecognized host OS (PlatformKind.current() throws) is also treated
   /// as unsupported: prints "unsupported platform".
+  ///
+  /// Reachability of the 69 branch: since Windows support landed, every
+  /// [PlatformKind] is wired, so the only way to get null is
+  /// [PlatformKind.current] throwing [UnsupportedError] on an unrecognized
+  /// host OS (e.g. freebsd, plan9). That throw is unit-tested in
+  /// test/platform_test.dart ('throws on unknown'). It cannot be triggered
+  /// from a CLI test — the [CliRunner.hostPlatform] seam only accepts
+  /// supported [PlatformKind] values and `Platform.operatingSystem` cannot
+  /// be faked in-process — so no test exercises exit 69 end-to-end; the
+  /// catch below is the glue.
   PlatformKind? _requireSupported() {
     try {
       final kind = _hostPlatform ?? PlatformKind.current();

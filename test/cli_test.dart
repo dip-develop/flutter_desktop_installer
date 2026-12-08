@@ -272,5 +272,40 @@ flutter_desktop_installer:
       expect(out.toString(), contains('Installed win_app'));
       expect(out.toString(), contains('Launcher:'));
     });
+
+    test('platform gate accepts every supported kind (never 69)', () async {
+      // Exit 69 is only reachable when host detection throws on an
+      // unrecognized OS (PlatformKind.current), which cannot be injected —
+      // see the reachability note in _requireSupported (runner.dart) and
+      // the unknown-OS throw coverage in platform_test.dart. Every wired
+      // kind must pass the gate instead: `info` exits 0 without the
+      // "unsupported platform" message.
+      final tmp = Directory.systemTemp.createTempSync('runner_gate_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final projectDir = Directory(p.join(tmp.path, 'project'))..createSync();
+      File(p.join(projectDir.path, 'pubspec.yaml')).writeAsStringSync('''
+name: gate_app
+flutter:
+  uses-material-design: true
+''');
+      final originalCwd = Directory.current;
+      Directory.current = projectDir;
+      try {
+        for (final kind in PlatformKind.values) {
+          final err = StringBuffer();
+          final runner = CliRunner(
+            stdout: StringBuffer(),
+            stderr: err,
+            hostPlatform: kind,
+          );
+          expect(await runner.run(['info']), 0,
+              reason: 'kind: $kind, stderr: $err');
+          expect(err.toString(), isNot(contains('unsupported platform')),
+              reason: 'kind: $kind');
+        }
+      } finally {
+        Directory.current = originalCwd;
+      }
+    });
   });
 }
