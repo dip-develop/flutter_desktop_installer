@@ -149,7 +149,12 @@ class AppBuilder {
               '${project.appName}.app'),
         ];
       case PlatformKind.windows:
-        return [p.join(build, 'windows')];
+        // `flutter build windows` emits into the per-architecture
+        // x64/runner/Release directory; pre-arch Flutter used runner/Release.
+        return [
+          p.join(build, 'windows', 'x64', 'runner', 'Release'),
+          p.join(build, 'windows', 'runner', 'Release'),
+        ];
     }
   }
 
@@ -163,7 +168,7 @@ class AppBuilder {
         return p.join(build, 'macos', 'Build', 'Products', 'Release',
             '${project.appName}.app');
       case PlatformKind.windows:
-        return p.join(build, 'windows');
+        return p.join(build, 'windows', 'x64', 'runner', 'Release');
     }
   }
 }

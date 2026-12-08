@@ -1,6 +1,6 @@
 name: flutter_desktop_installer
-description: "Build a Flutter desktop app and install it locally into the host OS."
-version: 0.1.0
+description: "Desktop-only CLI: install Flutter Linux/macOS/Windows apps locally. Not for Android or iOS."
+version: 0.2.0
 homepage: https://github.com/dip-develop/flutter_desktop_installer
 repository: https://github.com/dip-develop/flutter_desktop_installer
 issue_tracker: https://github.com/dip-develop/flutter_desktop_installer/issues
@@ -10,15 +10,15 @@ environment:
   sdk: ">=3.4.0 <4.0.0"
 
 dependencies:
-  args: ^2.4.0
-  logging: ^1.2.0
-  path: ^1.9.0
-  pubspec_parse: ^1.2.0
-  yaml: ^3.1.0
+  args: ^2.7.0
+  logging: ^1.3.0
+  path: ^1.9.1
+  pubspec_parse: ^1.7.0
+  yaml: ^3.1.4
 
 dev_dependencies:
-  lints: ^6.0.0
-  test: ^1.25.0
+  lints: ^6.1.0
+  test: ^1.33.0
 
 executables:
   flutter_desktop_installer: flutter_desktop_installer

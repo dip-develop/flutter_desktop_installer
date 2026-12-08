@@ -8,22 +8,29 @@ into the host OS — copy the `flutter build` bundle to a platform-local
 location and register a launcher/icon. No packaging backends (no snap,
 AppImage, flatpak, deb, rpm, MSI).
 
+## Desktop only
+
+This package installs **desktop** Flutter apps (Linux, macOS, Windows).
+It does not target, build, or package for Android or iOS.
+
 ## Features
 
 - 🔍 **Project discovery** — finds the Flutter project from `pubspec.yaml`
 - 🩺 **Prerequisite checks** — `doctor` verifies the Flutter SDK before building
 - 🚀 **One-command install** — `flutter build` + copy + launcher/icon
-  (XDG `.desktop` entry on Linux, `.app` bundle on macOS)
+  (XDG `.desktop` entry on Linux, `.app` bundle on macOS,
+  `%LOCALAPPDATA%\<app>` copy + Start Menu `.lnk` on Windows)
 - 🔄 **Update in place** — `update` refreshes an existing install
 - 🧹 **Clean uninstall** — removes the bundle and the launcher
 - ⚙️ **Zero-config defaults** — per-platform defaults (`~/.local/share/<app>`
-  on Linux, `~/Applications/<app>.app` on macOS) with optional `pubspec.yaml` overrides
+  on Linux, `~/Applications/<app>.app` on macOS, `%LOCALAPPDATA%\<app>` on
+  Windows) with optional `pubspec.yaml` overrides
 
 ## Requirements
 
 - Dart SDK `>=3.4.0 <4.0.0`
 - Flutter SDK with desktop support enabled
-- Linux and macOS supported; Windows is planned (see [Roadmap](#roadmap))
+- Linux, macOS and Windows supported
 
 ## Installation
 
@@ -57,9 +64,13 @@ Global flags: `--help` / `-h`, `--version` / `-v`.
 
 ### `doctor`
 
-Check prerequisites. On Linux: Flutter SDK availability and `flutter doctor`.
-On macOS it additionally checks the native build toolchain (`xcode-select`,
-`cmake`, `ninja`) that `flutter build macos` requires:
+Check prerequisites. On Linux and Windows: Flutter SDK availability and
+`flutter doctor`. On Windows, `flutter doctor` covers the Visual Studio 2022
+"Desktop development with C++" toolchain, so there are deliberately no CMake
+or Ninja PATH checks — Flutter builds with the VS-bundled CMake/Ninja, not
+whatever is on `PATH`. On macOS it additionally checks the native build
+toolchain (`xcode-select`, `cmake`, `ninja`) that `flutter build macos`
+requires:
 
 ```sh
 flutter_desktop_installer doctor
@@ -79,6 +90,13 @@ cmake: ok - cmake version 3.28.1
 ninja: ok - 1.11.1
 ```
 
+On Windows:
+
+```text
+flutter: ok - 3.24
+flutter_doctor: ok - exit code 0
+```
+
 ### `info`
 
 Show the detected project and its resolved configuration:
@@ -96,8 +114,8 @@ Config: appName=(default), icon=assets/icon.png, dest=(none), installFolderName=
 
 ### `install`
 
-Build for the host platform (`flutter build linux` / `flutter build macos`)
-and install the app locally:
+Build for the host platform (`flutter build linux` / `flutter build macos` /
+`flutter build windows`) and install the app locally:
 
 ```sh
 flutter_desktop_installer install
@@ -106,6 +124,13 @@ flutter_desktop_installer install
 ```text
 Installed my_app to /home/user/.local/share/my_app
 Launcher: /home/user/.local/share/applications/my_app.desktop
+```
+
+On Windows:
+
+```text
+Installed my_app to C:\Users\user\AppData\Local\my_app
+Launcher: C:\Users\user\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\my_app.lnk
 ```
 
 ### `update`
@@ -139,7 +164,7 @@ Uninstalled my_app
 |------|---------|
 | 0 | Success |
 | 64 | Usage error or no Flutter project found |
-| 69 | Unsupported platform (Windows host) |
+| 69 | Unsupported platform |
 | 70 | Build or install failure |
 
 ## Configuration
@@ -174,6 +199,7 @@ installPath  >  dest  >  platform default
 
 linux: ~/.local/share/<installFolderName>  >  ~/.local/share/<appName>
 macos: ~/Applications/<appName>
+windows: %LOCALAPPDATA%/<installFolderName ?? appName>
 ```
 
 On Linux the `.desktop` launcher is always written to
@@ -201,16 +227,38 @@ flutter_desktop_installer:
 Prerequisites (checked by `doctor`): Xcode command line tools, CMake and
 Ninja — the toolchain `flutter build macos` needs.
 
+## Windows
+
+`install` runs `flutter build windows` and copies the bundle
+(`build\windows\x64\runner\Release`) into `%LOCALAPPDATA%\<appName>`
+(fallback `%USERPROFILE%\AppData\Local`) — a user-local location, so no
+admin rights are needed.
+
+After the copy, a Start Menu shortcut (`<appName>.lnk` under
+`%APPDATA%\Microsoft\Windows\Start Menu\Programs`) is created via a
+PowerShell `WScript.Shell` `CreateShortcut` script. That step is
+best-effort: a failure only warns and never fails the install.
+
+Notes:
+
+- The app relies on the Microsoft Visual C++ runtime (Visual Studio 2022
+  "Desktop development with C++" workload); if it fails to start, install
+  the VC++ Redistributable.
+- `update` copies over the installed directory — a running app holds locks
+  on its files and the copy fails, so close the app before updating.
+- Per the local-only policy there are no packaging backends (no MSIX, MSI
+  or WiX installer projects).
+
 ## Supported platforms
 
 | Platform | Status |
 |----------|--------|
 | Linux | ✅ Supported |
 | macOS | ✅ Supported |
-| Windows | 🚧 Planned |
+| Windows | ✅ Supported |
 
-On an unsupported host, commands exit with code **69** and print a message
-naming the platform (e.g. `Windows is not supported yet`).
+On an unrecognized host OS, commands exit with code **69** and print
+`unsupported platform`.
 
 ## Development
 
@@ -232,7 +280,7 @@ with injectable process runner and installer factory for testing. See
 
 - [x] Linux local install (bundle copy + launcher/icon)
 - [x] macOS local install (`.app` copy + Launch Services registration)
-- [ ] Windows support
+- [x] Windows support (bundle copy + Start Menu shortcut)
 
 ## License
 

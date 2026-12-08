@@ -13,8 +13,8 @@ import '../version.dart';
 
 /// The CLI runner for flutter_desktop_installer.
 ///
-/// Subcommands are wired for Linux and macOS; other platforms print a
-/// "not supported yet" message naming the platform and return 69. Output
+/// Subcommands are wired for Linux, macOS and Windows; other platforms
+/// print an "unsupported platform" message and return 69. Output
 /// goes through the injected [stdout]/[stderr] sinks (defaults to the real
 /// stdout/stderr) so tests can capture output. [processRunner],
 /// [installerFactory] and [hostPlatform] are injectable for testing;
@@ -94,7 +94,7 @@ class CliRunner extends CommandRunner<int> {
       case PlatformKind.macos:
         return MacOSInstaller(appName: appName);
       case PlatformKind.windows:
-        return WindowsInstaller();
+        return WindowsInstaller(appName: appName);
     }
   }
 
@@ -158,21 +158,24 @@ abstract class _SupportedCommand extends Command<int> {
   @override
   String get description => _description;
 
-  /// Returns the host platform when it is supported (Linux or macOS);
-  /// otherwise prints a message naming the platform and returns null — the
-  /// caller should return 69.
+  /// Returns the host platform when it is supported (Linux, macOS or
+  /// Windows); otherwise prints "unsupported platform" to stderr and
+  /// returns null — the caller should return 69.
   ///
   /// An unrecognized host OS (PlatformKind.current() throws) is also treated
   /// as unsupported: prints "unsupported platform".
+  ///
+  /// Reachability of the 69 branch: only via [PlatformKind.current] throwing
+  /// [UnsupportedError] on an unrecognized host OS — not injectable through
+  /// [CliRunner.hostPlatform], so no test drives exit 69 end-to-end.
   PlatformKind? _requireSupported() {
     try {
       final kind = _hostPlatform ?? PlatformKind.current();
       switch (kind) {
         case PlatformKind.linux:
         case PlatformKind.macos:
-          return kind;
         case PlatformKind.windows:
-          _stderr.writeln('Windows is not supported yet');
+          return kind;
       }
     } catch (_) {
       _stderr.writeln('unsupported platform');
@@ -266,7 +269,8 @@ class _InstallCommand extends _SupportedCommand {
     // Shared resolution so install/uninstall agree:
     // installPath > dest > installFolderName > platform default; the
     // launcher dir comes from the installer when it has one (Linux XDG
-    // default, injectable); macOS has no launcher concept (null).
+    // default, injectable); macOS/Windows write their own launchers
+    // (Start Menu shortcut on Windows) — launcherDir stays null there.
     final destDir =
         config.resolveDest(appName: project.appName, platform: platform);
     final installer = _installerFactory(project.appName);

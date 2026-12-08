@@ -117,6 +117,72 @@ void main() {
     expect(result.bundlePath, bundle.path);
   });
 
+  test('windows: "✓ Built" line pointing at the exe resolves to Release dir',
+      () async {
+    final release = Directory(
+        p.join(tmp.path, 'build', 'windows', 'x64', 'runner', 'Release'))
+      ..createSync(recursive: true);
+    File(p.join(release.path, 'my_app.exe')).writeAsStringSync('MZ');
+    Future<ProcessResult> runner(
+      String executable,
+      List<String> args, {
+      String? workingDirectory,
+    }) async {
+      // Separator-agnostic: p.join uses the local separator, so this holds
+      // on Windows CI (backslashes) and Linux/macOS CI (forward slashes).
+      final built = p.joinAll(
+          ['build', 'windows', 'x64', 'runner', 'Release', 'my_app.exe']);
+      return ProcessResult(0, 0, 'Compiling...\n✓ Built $built.\n', '');
+    }
+
+    final project = makeProject(tmp);
+    final result =
+        await AppBuilder(runner: runner).build(project, PlatformKind.windows);
+
+    expect(result.success, true);
+    expect(p.equals(release.path, result.bundlePath), isTrue);
+  });
+
+  test('windows: no built line → probe finds x64/runner/Release', () async {
+    final release = Directory(
+        p.join(tmp.path, 'build', 'windows', 'x64', 'runner', 'Release'))
+      ..createSync(recursive: true);
+    Future<ProcessResult> runner(
+      String executable,
+      List<String> args, {
+      String? workingDirectory,
+    }) async {
+      return ProcessResult(0, 0, '', '');
+    }
+
+    final project = makeProject(tmp);
+    final result =
+        await AppBuilder(runner: runner).build(project, PlatformKind.windows);
+
+    expect(result.success, true);
+    expect(p.equals(release.path, result.bundlePath), isTrue);
+  });
+
+  test('windows: falls back to legacy runner/Release layout', () async {
+    final legacy =
+        Directory(p.join(tmp.path, 'build', 'windows', 'runner', 'Release'))
+          ..createSync(recursive: true);
+    Future<ProcessResult> runner(
+      String executable,
+      List<String> args, {
+      String? workingDirectory,
+    }) async {
+      return ProcessResult(0, 0, '', '');
+    }
+
+    final project = makeProject(tmp);
+    final result =
+        await AppBuilder(runner: runner).build(project, PlatformKind.windows);
+
+    expect(result.success, true);
+    expect(p.equals(legacy.path, result.bundlePath), isTrue);
+  });
+
   test('failure: exit 1 → success false, stderr captured', () async {
     Future<ProcessResult> runner(
       String executable,

@@ -33,7 +33,8 @@ Future<void> copyDirectory(Directory source, Directory dest) async {
 
 /// Rejects paths that are dangerous to copy over or delete: empty, `/`,
 /// `$HOME`, the current working directory, or (on Windows) a drive root
-/// such as `C:\`.
+/// such as `C:\`, `%USERPROFILE%`, `%LOCALAPPDATA%`, `%APPDATA%`, `%WINDIR%`
+/// or a program-files directory. Comparison is case-insensitive on Windows.
 ///
 /// Throws [ArgumentError] when [path] is dangerous.
 void guardDestPath(String path) {
@@ -54,8 +55,28 @@ void guardDestPath(String path) {
     for (var code = 0x41; code <= 0x5A; code++) {
       dangerous.add(p.normalize('${String.fromCharCode(code)}:\\'));
     }
+    // Windows user profile, app data and system directories are as
+    // dangerous as POSIX `$HOME` (env vars are null on POSIX hosts → no
+    // change there).
+    for (final key in const [
+      'USERPROFILE',
+      'LOCALAPPDATA',
+      'APPDATA',
+      'WINDIR',
+      'SystemRoot',
+      'ProgramFiles',
+      'ProgramFiles(x86)',
+    ]) {
+      final value = Platform.environment[key];
+      if (value != null && value.trim().isNotEmpty) {
+        dangerous.add(p.normalize(p.absolute(value.trim())));
+      }
+    }
   }
-  if (dangerous.contains(resolved)) {
+  // Windows paths are case-insensitive: compare case-folded so e.g.
+  // `c:\users\bob` cannot slip past a dangerous `C:\Users\Bob`.
+  String fold(String value) => Platform.isWindows ? value.toLowerCase() : value;
+  if (dangerous.map(fold).contains(fold(resolved))) {
     throw ArgumentError('refusing to use dangerous destination: $path');
   }
 }
