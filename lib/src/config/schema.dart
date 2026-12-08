@@ -79,9 +79,10 @@ class FlutterInstallConfig {
   ///   `$HOME/.local/share/<appName>`
   /// - macos: `$HOME/Applications/<appName>` (the `.app` suffix is added by
   ///   the macOS installer; see [MacOSInstaller])
-  /// - windows: `%LOCALAPPDATA%/<installFolderName ?? appName>`, falling back
-  ///   to `$HOME/AppData/Local/<installFolderName ?? appName>` when
-  ///   `LOCALAPPDATA` is unset/empty. Keep in sync with [defaultDestFor].
+  /// - windows: `%LOCALAPPDATA%/<installFolderName ?? appName>`, falling
+  ///   back to `%USERPROFILE%/AppData/Local/<installFolderName ?? appName>`
+  ///   when `LOCALAPPDATA` is unset/empty (and to `$HOME/AppData/Local/...`
+  ///   as a last resort). Keep in sync with [defaultDestFor].
   ///
   /// [platform] selects the default layout and defaults to [PlatformKind.linux].
   /// [homeDir] overrides `$HOME` (useful in tests); it falls back to the
@@ -105,10 +106,14 @@ class FlutterInstallConfig {
         return p.join(shareDir, appName);
       case PlatformKind.windows:
         // Keep in sync with defaultDestFor() in host/platform.dart.
-        final localAppData = Platform.environment['LOCALAPPDATA'];
+        final env = Platform.environment;
+        final localAppData = env['LOCALAPPDATA'];
+        final userProfile = env['USERPROFILE'];
         final base = localAppData != null && localAppData.isNotEmpty
             ? localAppData
-            : p.join(home, 'AppData', 'Local');
+            : (userProfile != null && userProfile.isNotEmpty
+                ? p.join(userProfile, 'AppData', 'Local')
+                : p.join(home, 'AppData', 'Local'));
         return p.join(base, installFolderName ?? appName);
     }
   }

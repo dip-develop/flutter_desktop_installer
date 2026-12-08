@@ -902,13 +902,46 @@ void main() {
         await expectLater(installer.install(inputWithDest(home)),
             throwsA(isA<ArgumentError>()));
       }
-      for (final key in const ['USERPROFILE', 'LOCALAPPDATA']) {
+      for (final key in const [
+        'USERPROFILE',
+        'LOCALAPPDATA',
+        'APPDATA',
+        'WINDIR',
+        'SystemRoot',
+        'ProgramFiles',
+        'ProgramFiles(x86)',
+      ]) {
         final value = Platform.environment[key];
         if (value != null && value.isNotEmpty) {
           await expectLater(installer.install(inputWithDest(value)),
               throwsA(isA<ArgumentError>()));
         }
       }
+    });
+
+    test('case-variant dangerous dest is rejected (Windows)', () async {
+      if (!Platform.isWindows) return; // case-insensitive paths: Windows only
+      final tmp = await _makeTempDir();
+      final bundle = _makeWindowsBundle(tmp, 'myapp');
+      final installer = WindowsInstaller(
+        appName: 'myapp',
+        localAppDataDir: Directory(tmp.path),
+        startMenuDir: Directory(p.join(tmp.path, 'StartMenu')),
+        runner: _FakePsRunner().call,
+      );
+      final userProfile = Platform.environment['USERPROFILE'];
+      if (userProfile == null || userProfile.isEmpty) return;
+      // A case variant of the profile dir (`c:\users\bob` vs `C:\Users\Bob`)
+      // must be rejected too.
+      final variant = userProfile.toLowerCase();
+      if (variant == userProfile) return; // nothing to vary; skip
+      await expectLater(
+          installer.install(InstallInput(
+            bundlePath: bundle.path,
+            appName: 'myapp',
+            destDir: variant,
+          )),
+          throwsA(isA<ArgumentError>()));
     });
   });
 }

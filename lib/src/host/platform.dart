@@ -31,7 +31,8 @@ enum PlatformKind {
 /// - linux: `$HOME/.local/share/<appName>`
 /// - macos: `$HOME/Applications/<appName>.app`
 /// - windows: `%LOCALAPPDATA%/<appName>`
-///   (fallback `$HOME/AppData/Local/<appName>`)
+///   (fallback `%USERPROFILE%/AppData/Local/<appName>`, then
+///   `$HOME/AppData/Local/<appName>`)
 ///
 /// Keep in sync with `FlutterInstallConfig.resolveDest` in
 /// `config/schema.dart` (which additionally honours `installFolderName`).
@@ -44,11 +45,15 @@ String defaultDestFor(PlatformKind kind, String appName) {
       final home = Platform.environment['HOME'] ?? '~';
       return '$home/Applications/$appName.app';
     case PlatformKind.windows:
-      final localAppData = Platform.environment['LOCALAPPDATA'];
-      final home = Platform.environment['HOME'] ?? '~';
+      final env = Platform.environment;
+      final localAppData = env['LOCALAPPDATA'];
+      final userProfile = env['USERPROFILE'];
+      final home = env['HOME'] ?? '~';
       final base = localAppData != null && localAppData.isNotEmpty
           ? localAppData
-          : '$home/AppData/Local';
+          : (userProfile != null && userProfile.isNotEmpty
+              ? '$userProfile/AppData/Local'
+              : '$home/AppData/Local');
       return '$base/$appName';
   }
 }

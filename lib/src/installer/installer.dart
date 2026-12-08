@@ -436,7 +436,7 @@ class WindowsInstaller implements DesktopInstaller {
   final String appName;
 
   /// Per-user app-data directory; defaults to `%LOCALAPPDATA%` (fallback
-  /// `$HOME/AppData/Local`).
+  /// `%USERPROFILE%\AppData\Local`, then `$HOME/AppData/Local`).
   final Directory localAppDataDir;
 
   /// Start Menu programs directory; defaults to
@@ -462,22 +462,35 @@ class WindowsInstaller implements DesktopInstaller {
         _runner = runner ?? defaultRunner,
         _logger = logger ?? AppLogger();
 
-  /// `%LOCALAPPDATA%` when set, else `$HOME/AppData/Local`.
+  /// `%LOCALAPPDATA%` when set, else `%USERPROFILE%\AppData\Local` (the
+  /// documented fallback; `$HOME` is unset on real Windows hosts, so
+  /// `USERPROFILE` comes before the `$HOME`-based last resort).
   static String _defaultLocalAppDataDir() {
-    final localAppData = Platform.environment['LOCALAPPDATA'];
+    final env = Platform.environment;
+    final localAppData = env['LOCALAPPDATA'];
     if (localAppData != null && localAppData.isNotEmpty) {
       return localAppData;
     }
-    return '${Platform.environment['HOME'] ?? '.'}/AppData/Local';
+    final userProfile = env['USERPROFILE'];
+    if (userProfile != null && userProfile.isNotEmpty) {
+      return p.join(userProfile, 'AppData', 'Local');
+    }
+    return '${env['HOME'] ?? '.'}/AppData/Local';
   }
 
-  /// `%APPDATA%` when set, else `$HOME/AppData/Roaming`.
+  /// `%APPDATA%` when set, else `%USERPROFILE%\AppData\Roaming` (then the
+  /// `$HOME`-based last resort, see [_defaultLocalAppDataDir]).
   static String _defaultAppDataDir() {
-    final appData = Platform.environment['APPDATA'];
+    final env = Platform.environment;
+    final appData = env['APPDATA'];
     if (appData != null && appData.isNotEmpty) {
       return appData;
     }
-    return '${Platform.environment['HOME'] ?? '.'}/AppData/Roaming';
+    final userProfile = env['USERPROFILE'];
+    if (userProfile != null && userProfile.isNotEmpty) {
+      return p.join(userProfile, 'AppData', 'Roaming');
+    }
+    return '${env['HOME'] ?? '.'}/AppData/Roaming';
   }
 
   /// Default Start Menu directory:
@@ -514,19 +527,27 @@ class WindowsInstaller implements DesktopInstaller {
 
   /// Resolves the installed executable at [destDir]: the pubspec binary
   /// name with an `.exe` suffix when that file exists, else the first
-  /// `*.exe` found in [destDir]. Throws [StateError] when none exists.
+  /// `*.exe` in [destDir] (sorted for determinism; falls back with a
+  /// warning). Throws [StateError] when none exists.
   String _findExecutable(InstallInput input, String destDir) {
     final binaryName = input.binaryName ?? input.appName;
     final preferred = File(p.join(destDir, '$binaryName.exe'));
     if (preferred.existsSync()) {
       return preferred.path;
     }
-    for (final entity in Directory(destDir).listSync()) {
-      if (entity is File && p.extension(entity.path) == '.exe') {
-        return entity.path;
-      }
+    final candidates = Directory(destDir)
+        .listSync()
+        .whereType<File>()
+        .where((entity) => p.extension(entity.path) == '.exe')
+        .map((entity) => entity.path)
+        .toList()
+      ..sort();
+    if (candidates.isEmpty) {
+      throw StateError('no .exe found in installed directory: $destDir');
     }
-    throw StateError('no .exe found in installed directory: $destDir');
+    _logger.warning('Executable $binaryName.exe not found in $destDir; '
+        'falling back to ${candidates.first}');
+    return candidates.first;
   }
 
   /// Best-effort Start Menu shortcut for the executable at [exePath], via
