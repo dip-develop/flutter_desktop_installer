@@ -5,6 +5,10 @@
 - Pure Dart (no Flutter dependency). Dart SDK `>=3.4.0 <4.0.0`.
 - Files under `lib/src/` are private; public API lives in `lib/flutter_desktop_installer.dart`.
 
+## Scope
+
+Desktop platforms only (Linux/macOS/Windows); never target Android or iOS.
+
 ## Commands
 
 - `dart pub get` — install dependencies
@@ -14,8 +18,8 @@
 ## Architecture
 
 See `lib/src/README.md`. CLI uses `package:args`; the doctor/info/install/
-update/uninstall subcommands are wired for Linux and macOS (process runner
-and installer factory are injectable for testing).
+update/uninstall subcommands are wired for Linux, macOS and Windows (process
+runner and installer factory are injectable for testing).
 
 ## Local-only policy
 
@@ -25,4 +29,4 @@ flatpak, deb, rpm, MSI).
 
 ## Roadmap
 
-macOS install done; Windows next.
+Linux, macOS and Windows install done.
