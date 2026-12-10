@@ -199,17 +199,22 @@ void main() {
       launcherName: 'myapp.desktop',
     ));
     // The default icon lands inside destDir (post-swap).
-    expect(await File('${destDir.path}/default_icon.png').exists(), isTrue);
-    // Icon= points at the absolute post-swap path.
+    expect(
+        await File(p.join(destDir.path, 'default_icon.png')).exists(), isTrue);
+    // Icon= points at the absolute post-swap path, routed through desktopValue
+    // (which doubles backslashes on Windows), matching the Linux finalize.
     final contents = await File(result.launcherPath!).readAsString();
-    expect(contents, contains('Icon=${destDir.path}/default_icon.png'));
+    expect(
+        contents,
+        contains(
+            'Icon=${desktopValue(p.join(destDir.path, 'default_icon.png'))}'));
     // State file present with expected fields.
-    final state =
-        InstallState.tryParse(File('${destDir.path}/${InstallState.fileName}'));
+    final state = InstallState.tryParse(
+        File(p.join(destDir.path, InstallState.fileName)));
     expect(state, isNotNull);
     expect(state!.appName, 'myapp');
     expect(state.binaryName, 'myapp');
-    expect(state.icon, '${destDir.path}/default_icon.png');
+    expect(state.icon, p.join(destDir.path, 'default_icon.png'));
     expect(state.destDir, destDir.path);
     expect(state.launcherDir, '${tmp.path}/launchers');
     expect(state.launcherName, 'myapp.desktop');
