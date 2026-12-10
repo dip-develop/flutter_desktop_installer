@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_desktop_installer/src/installer/copy.dart';
 import 'package:flutter_desktop_installer/src/installer/desktop_entry.dart';
 import 'package:flutter_desktop_installer/src/installer/installer.dart';
 import 'package:flutter_desktop_installer/src/installer/state.dart';
@@ -141,6 +142,25 @@ void main() {
     expect(await File('${destDir.path}/myapp').exists(), isTrue);
   });
 
+  test('install reports copy progress into the given sink', () async {
+    final tmp = await _makeTempDir();
+    final bundle = await _makeBundle(tmp, 'myapp');
+    final destDir = Directory('${tmp.path}/dest');
+    final progressSink = StringBuffer();
+    final installer =
+        LinuxInstaller(appName: 'myapp', shareDir: Directory(tmp.path));
+    await installer.install(InstallInput(
+      bundlePath: bundle.path,
+      appName: 'myapp',
+      destDir: destDir.path,
+      launcherDir: '${tmp.path}/launchers',
+      launcherName: 'myapp.desktop',
+      progress: CopyProgress(progressSink),
+    ));
+    expect(await File('${destDir.path}/data.txt').exists(), isTrue);
+    expect(progressSink.toString(), contains('  copying…'));
+  });
+
   test('launcher .desktop written with correct lines', () async {
     final tmp = await _makeTempDir();
     final bundle = await _makeBundle(tmp, 'myapp');
@@ -179,17 +199,22 @@ void main() {
       launcherName: 'myapp.desktop',
     ));
     // The default icon lands inside destDir (post-swap).
-    expect(await File('${destDir.path}/default_icon.png').exists(), isTrue);
-    // Icon= points at the absolute post-swap path.
+    expect(
+        await File(p.join(destDir.path, 'default_icon.png')).exists(), isTrue);
+    // Icon= points at the absolute post-swap path, routed through desktopValue
+    // (which doubles backslashes on Windows), matching the Linux finalize.
     final contents = await File(result.launcherPath!).readAsString();
-    expect(contents, contains('Icon=${destDir.path}/default_icon.png'));
+    expect(
+        contents,
+        contains(
+            'Icon=${desktopValue(p.join(destDir.path, 'default_icon.png'))}'));
     // State file present with expected fields.
-    final state =
-        InstallState.tryParse(File('${destDir.path}/${InstallState.fileName}'));
+    final state = InstallState.tryParse(
+        File(p.join(destDir.path, InstallState.fileName)));
     expect(state, isNotNull);
     expect(state!.appName, 'myapp');
     expect(state.binaryName, 'myapp');
-    expect(state.icon, '${destDir.path}/default_icon.png');
+    expect(state.icon, p.join(destDir.path, 'default_icon.png'));
     expect(state.destDir, destDir.path);
     expect(state.launcherDir, '${tmp.path}/launchers');
     expect(state.launcherName, 'myapp.desktop');

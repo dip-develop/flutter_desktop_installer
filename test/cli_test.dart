@@ -57,13 +57,15 @@ flutter_desktop_installer:
             Directory('${projectDir.path}/build/linux/x64/release/bundle')
               ..createSync(recursive: true);
         File('${bundle.path}/wiring_app').writeAsStringSync('#!/bin/sh\n');
+        File('${bundle.path}/data.txt').writeAsStringSync('payload');
         return ProcessResult(
             0, 0, '✓ Built ${bundle.path}/wiring_app (x86_64).\n', '');
       }
 
       final err = StringBuffer();
+      final out = StringBuffer();
       final runner = CliRunner(
-        stdout: StringBuffer(),
+        stdout: out,
         stderr: err,
         processRunner: fakeRunner,
         installerFactory: (appName) => LinuxInstaller(
@@ -90,6 +92,9 @@ flutter_desktop_installer:
       expect(contents, contains('Name=${desktopValue('wiring_app')}'));
       expect(contents,
           contains('Exec=${desktopExecArg('${tmp.path}/dest/wiring_app')}'));
+      // The install/update path reports the copy phase on stdout.
+      expect(out.toString(), contains('Copying bundle to ${tmp.path}/dest…'));
+      expect(out.toString(), contains('  copying… 2 files / 0.0 MB'));
 
       Directory.current = projectDir;
       try {
@@ -99,6 +104,67 @@ flutter_desktop_installer:
       }
       expect(await Directory('${tmp.path}/dest').exists(), isFalse);
       expect(await desktop.exists(), isFalse);
+    });
+
+    test('install shows a build phase line and a heartbeat while building',
+        () async {
+      final tmp = Directory.systemTemp.createTempSync('runner_heartbeat_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final projectDir = Directory('${tmp.path}/project')..createSync();
+      File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
+name: wiring_app
+flutter:
+  uses-material-design: true
+flutter_desktop_installer:
+  installPath: ${tmp.path}/dest
+''');
+      final homeDir = Directory('${tmp.path}/home')..createSync();
+      final shareDir = Directory('${tmp.path}/share');
+
+      Future<ProcessResult> fakeRunner(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+      }) async {
+        // Slow the build down so the heartbeat has a chance to fire.
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        final bundle =
+            Directory('${projectDir.path}/build/linux/x64/release/bundle')
+              ..createSync(recursive: true);
+        File('${bundle.path}/wiring_app').writeAsStringSync('#!/bin/sh\n');
+        return ProcessResult(
+            0, 0, '✓ Built ${bundle.path}/wiring_app (x86_64).\n', '');
+      }
+
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final runner = CliRunner(
+        stdout: out,
+        stderr: err,
+        processRunner: fakeRunner,
+        installerFactory: (appName) => LinuxInstaller(
+          appName: appName,
+          homeDir: homeDir,
+          shareDir: shareDir,
+        ),
+        hostPlatform: PlatformKind.linux,
+        // Very short cadence so the test completes quickly.
+        firstTick: const Duration(milliseconds: 5),
+        heartbeatInterval: const Duration(milliseconds: 1),
+      );
+
+      final originalCwd = Directory.current;
+      Directory.current = projectDir;
+      try {
+        expect(await runner.run(['install']), 0, reason: err.toString());
+      } finally {
+        Directory.current = originalCwd;
+      }
+
+      expect(out.toString(),
+          contains('Building wiring_app (flutter build linux)…'));
+      expect(out.toString(), contains('  still building wiring_app ('));
+      expect(out.toString(), contains('Copying bundle to ${tmp.path}/dest…'));
     });
 
     test('update on a fresh machine warns + installs, exit 0', () async {

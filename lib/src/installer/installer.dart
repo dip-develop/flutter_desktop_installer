@@ -38,6 +38,10 @@ class InstallInput {
   /// it; macOS/Windows installs ignore it (pass null).
   final String? launcherName;
 
+  /// Optional copy-phase progress reporter; when set, it is ticked per file
+  /// copied and finalized after the bundle lands in place.
+  final CopyProgress? progress;
+
   /// Creates an [InstallInput].
   InstallInput({
     required this.bundlePath,
@@ -47,6 +51,7 @@ class InstallInput {
     required this.destDir,
     this.launcherDir,
     this.launcherName,
+    this.progress,
   });
 }
 
@@ -335,6 +340,7 @@ class LinuxInstaller implements DesktopInstaller {
       bundlePath: input.bundlePath,
       destDir: input.destDir,
       logger: _logger,
+      progress: input.progress,
       finalize: (stagingPath) async {
         final dir = Directory(launcherDir);
         if (!dir.existsSync()) {
@@ -600,6 +606,7 @@ class MacOSInstaller implements DesktopInstaller {
       bundlePath: input.bundlePath,
       destDir: appPath,
       logger: _logger,
+      progress: input.progress,
       finalize: (stagingPath) async {
         final icon = input.icon;
         if (icon != null) {
@@ -869,6 +876,7 @@ $sc.Save()
       bundlePath: input.bundlePath,
       destDir: input.destDir,
       logger: _logger,
+      progress: input.progress,
       finalize: (stagingPath) async {
         if (isIco) {
           // Copy the .ico into the staging dir so it swaps into place with
