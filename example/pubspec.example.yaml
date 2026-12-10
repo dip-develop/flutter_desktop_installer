@@ -3,6 +3,9 @@ flutter:
 
 flutter_desktop_installer:
   appName: my_app
+  # Relative to the project root; absolute paths pass through unchanged.
+  # Linux: written to the .desktop Icon= line. macOS: copied as AppIcon.icns.
+  # Windows: only .ico files are honored (other formats warn and are ignored).
   icon: assets/icon.png
   installFolderName: my_app
   installPath: ~/.local/share/my_app

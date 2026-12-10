@@ -3,12 +3,14 @@ import 'dart:io';
 
 import 'package:args/args.dart';
 import 'package:args/command_runner.dart';
+import 'package:path/path.dart' as p;
 
 import '../builder/builder.dart';
 import '../discovery/project.dart';
 import '../host/platform.dart';
 import '../installer/installer.dart';
 import '../prerequisites/doctor.dart';
+import '../reporting/logger.dart';
 import '../version.dart';
 
 /// The CLI runner for flutter_desktop_installer.
@@ -33,13 +35,13 @@ class CliRunner extends CommandRunner<int> {
   })  : _stdout = stdout ?? defaultStdout(),
         _stderr = stderr ?? defaultStderr(),
         _processRunner = processRunner ?? defaultRunner,
-        _installerFactory =
-            installerFactory ?? _defaultInstallerFactory(hostPlatform),
         _hostPlatform = hostPlatform,
         super(
           'flutter_desktop_installer',
           'Build and install a Flutter desktop app locally.',
         ) {
+    _installerFactory =
+        installerFactory ?? _defaultInstallerFactory(hostPlatform, _stderr);
     argParser.addFlag(
       'version',
       abbr: 'v',
@@ -72,29 +74,31 @@ class CliRunner extends CommandRunner<int> {
   final StringSink _stdout;
   final StringSink _stderr;
   final ProcessRunner _processRunner;
-  final DesktopInstaller Function(String appName) _installerFactory;
+  late final DesktopInstaller Function(String appName) _installerFactory;
 
   /// Default installer factory for [hostPlatform]: builds the backend for
   /// the injected platform, or detects it at call time (null) — after the
   /// platform gate passed, so an unsupported host never gets here in
-  /// practice.
+  /// practice. Backends get an [AppLogger] wired to [stderr] so their
+  /// warnings and info reach the CLI's error stream.
   static DesktopInstaller Function(String appName) _defaultInstallerFactory(
-      PlatformKind? hostPlatform) {
+      PlatformKind? hostPlatform, StringSink stderr) {
     return (appName) {
       final kind = hostPlatform ?? PlatformKind.current();
-      return _installerFor(kind, appName);
+      return _installerFor(kind, appName, AppLogger(sink: stderr));
     };
   }
 
-  /// Builds the installer backend for [kind].
-  static DesktopInstaller _installerFor(PlatformKind kind, String appName) {
+  /// Builds the installer backend for [kind], logging via [logger].
+  static DesktopInstaller _installerFor(
+      PlatformKind kind, String appName, AppLogger logger) {
     switch (kind) {
       case PlatformKind.linux:
-        return LinuxInstaller(appName: appName);
+        return LinuxInstaller(appName: appName, logger: logger);
       case PlatformKind.macos:
-        return MacOSInstaller(appName: appName);
+        return MacOSInstaller(appName: appName, logger: logger);
       case PlatformKind.windows:
-        return WindowsInstaller(appName: appName);
+        return WindowsInstaller(appName: appName, logger: logger);
     }
   }
 
@@ -238,7 +242,8 @@ class _InstallCommand extends _SupportedCommand {
     this._installerFactory,
     PlatformKind? hostPlatform, {
     required this.update,
-  }) : super(
+  })  : _logger = AppLogger(sink: stderr),
+        super(
             update ? 'update' : 'install',
             update ? 'Update the installed app.' : 'Install the app locally.',
             stdout,
@@ -248,6 +253,7 @@ class _InstallCommand extends _SupportedCommand {
   final bool update;
   final ProcessRunner _runner;
   final DesktopInstaller Function(String appName) _installerFactory;
+  final AppLogger _logger;
 
   @override
   FutureOr<int> run() async {
@@ -266,6 +272,14 @@ class _InstallCommand extends _SupportedCommand {
       return 70;
     }
     final config = project.config;
+    // Resolve the icon against the project root so a relative pubspec path
+    // (e.g. `assets/icon.png`) works regardless of the caller's CWD.
+    // Absolute paths pass through unchanged. Resolved here so installers and
+    // the later state file all see the same absolute path.
+    final resolvedIcon = _resolveIcon(config.icon, project.path.path);
+    if (resolvedIcon != null) {
+      _logger.info('Resolved icon: $resolvedIcon');
+    }
     // Shared resolution so install/uninstall agree:
     // installPath > dest > installFolderName > platform default; the
     // launcher dir comes from the installer when it has one (Linux XDG
@@ -279,12 +293,21 @@ class _InstallCommand extends _SupportedCommand {
     final launcherName =
         linuxInstaller != null ? '${project.appName}.desktop' : null;
 
+    if (update &&
+        !await installer.isInstalled(
+          destDir: destDir,
+          launcherDir: launcherDir,
+          launcherName: launcherName,
+        )) {
+      _logger.warning('nothing to update, installing fresh');
+    }
+
     try {
       final installResult = await installer.install(InstallInput(
         bundlePath: result.bundlePath,
         appName: project.appName,
         binaryName: project.binaryName,
-        icon: config.icon,
+        icon: resolvedIcon,
         destDir: destDir,
         launcherDir: launcherDir,
         launcherName: launcherName,
@@ -301,6 +324,13 @@ class _InstallCommand extends _SupportedCommand {
       _stderr.writeln('Error: install failed: $error');
       return 70;
     }
+  }
+
+  /// Resolves [icon] against [projectPath]: absolute paths pass through
+  /// unchanged, relative paths are joined to the project root.
+  static String? _resolveIcon(String? icon, String projectPath) {
+    if (icon == null) return null;
+    return p.isAbsolute(icon) ? icon : p.join(projectPath, icon);
   }
 }
 

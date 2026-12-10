@@ -208,6 +208,23 @@ On Linux the `.desktop` launcher is always written to
 `~/.local/share/applications/` so `install` and `uninstall` always agree on
 where it lives.
 
+### Icon resolution
+
+The `icon` value is resolved against the project root: a relative path such
+as `assets/icon.png` is joined to the project directory, while an absolute
+path is used as-is. This happens once in the CLI, so the installers and the
+recorded install state all agree on the resolved path.
+
+- **Linux** — the icon is written into the `.desktop` launcher's `Icon=` line.
+  When no icon is configured, a neutral placeholder PNG is embedded in the
+  install directory and used instead, so the launcher never points at a
+  missing file.
+- **macOS** — the icon file is copied into the `.app` bundle as
+  `AppIcon.icns` and registered via `CFBundleIconFile`.
+- **Windows** — only `.ico` files are honored (copied into the install
+  directory and referenced by the Start Menu shortcut); any other format
+  warns and keeps the executable's own icon.
+
 See [`example/pubspec.example.yaml`](example/pubspec.example.yaml) for a full example.
 
 ## macOS

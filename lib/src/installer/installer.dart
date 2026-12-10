@@ -6,8 +6,11 @@ import 'package:path/path.dart' as p;
 
 import '../prerequisites/doctor.dart' show ProcessRunner, defaultRunner;
 import '../reporting/logger.dart';
+import '../version.dart';
 import 'copy.dart';
+import 'default_icon.dart';
 import 'desktop_entry.dart';
+import 'state.dart';
 
 /// Inputs for installing a bundle locally.
 class InstallInput {
@@ -68,10 +71,174 @@ class InstallResult {
   });
 }
 
+/// Writes an [InstallState] file into [stagingPath] (inside the staging dir,
+/// so it participates in the atomic swap and dies with uninstall). [destDir]
+/// is the post-swap destination the state records; [icon] is the resolved
+/// icon value (may be null).
+Future<void> _writeInstallState({
+  required InstallInput input,
+  required String stagingPath,
+  required String binaryName,
+  required String destDir,
+  String? icon,
+  String? launcherDir,
+  String? launcherName,
+}) async {
+  final state = InstallState(
+    appName: input.appName,
+    binaryName: binaryName,
+    icon: icon,
+    destDir: destDir,
+    launcherDir: launcherDir,
+    launcherName: launcherName,
+    packageVersion: packageVersion,
+    installedAt: DateTime.now().toIso8601String(),
+  );
+  await File(p.join(stagingPath, InstallState.fileName))
+      .writeAsString(jsonEncode(state.toJson()));
+}
+
+/// The resolved icon value a Linux install records in its state file: the
+/// configured icon, or the embedded `default_icon.png` when none is supplied.
+String? _linuxResolvedIcon(String? icon, String destDir) =>
+    icon ?? p.join(destDir, 'default_icon.png');
+
+/// Returns the launcher name a previous install recorded in [destDir]'s state
+/// file, or null when the file is missing/unreadable. Used by
+/// [LinuxInstaller.uninstall] so a rename-then-uninstall removes the old-named
+/// launcher even in a fresh process (no `_lastInput`).
+String? _recordedLauncherName(String destDir) {
+  final state =
+      InstallState.tryParse(File(p.join(destDir, InstallState.fileName)));
+  return state?.launcherName;
+}
+
+/// True when [state] already describes the install that [appName]/[binaryName]/
+/// [icon]/[destDir]/[launcherDir]/[launcherName] are about to write — i.e. no
+/// config change, so no previous install cleanup is needed. [packageVersion]
+/// is deliberately ignored so a package upgrade over an unchanged config never
+/// triggers cleanup.
+bool _stateMatches(
+  InstallState state,
+  String appName,
+  String binaryName,
+  String? icon,
+  String destDir,
+  String? launcherDir,
+  String? launcherName,
+) =>
+    state.appName == appName &&
+    state.binaryName == binaryName &&
+    state.icon == icon &&
+    state.destDir == destDir &&
+    state.launcherDir == launcherDir &&
+    state.launcherName == launcherName;
+
+/// True when [a] and [b] describe the exact same install record.
+bool _sameInstallState(InstallState a, InstallState b) =>
+    a.appName == b.appName &&
+    a.binaryName == b.binaryName &&
+    a.icon == b.icon &&
+    a.destDir == b.destDir &&
+    a.launcherDir == b.launcherDir &&
+    a.launcherName == b.launcherName &&
+    a.packageVersion == b.packageVersion &&
+    a.installedAt == b.installedAt;
+
+/// Reads the prior install state at [destDir] and decides whether the install
+/// about to happen at that destination differs from what is already there.
+///
+/// Returns the prior state when a config change was detected (so the caller
+/// must remove the old install after a successful swap), or null when there is
+/// nothing to clean up: the destination does not exist yet, its state file is
+/// missing/corrupt/future-schema (never delete what we cannot verify), or the
+/// new install matches the recorded one.
+Future<InstallState?> _detectChangedPrior(
+  String destDir, {
+  required String appName,
+  required String binaryName,
+  required String? icon,
+  String? launcherDir,
+  String? launcherName,
+  required AppLogger logger,
+}) async {
+  final dest = Directory(destDir);
+  if (!await dest.exists()) return null;
+  final state =
+      InstallState.tryParse(File(p.join(destDir, InstallState.fileName)));
+  if (state == null) {
+    logger.warning(
+        'Existing install at $destDir has no readable state; installing over '
+        'it without cleanup.');
+    return null;
+  }
+  if (_stateMatches(
+      state, appName, binaryName, icon, destDir, launcherDir, launcherName)) {
+    return null;
+  }
+  logger.info('Detected a config change; will remove the previous install.');
+  return state;
+}
+
+/// After a successful install that changed the config, removes the previous
+/// install: its launcher (Linux: from the recorded [launcherDir]/[launcherName])
+/// and, when its destination differs from the new one, that destination
+/// directory — but only after re-reading the old destination's state file and
+/// re-verifying it still matches [priorState] (ownership proof). Every deletion
+/// runs behind [guardDestPath]. Best-effort: failures warn and never throw.
+Future<void> _cleanupPreviousInstall(
+  InstallState priorState,
+  String newDestDir,
+  AppLogger logger,
+) async {
+  final launcherDir = priorState.launcherDir;
+  final launcherName = priorState.launcherName;
+  if (launcherDir != null && launcherName != null) {
+    try {
+      guardDestPath(launcherDir);
+      final launcher = File(p.join(launcherDir, launcherName));
+      if (await launcher.exists()) {
+        await launcher.delete();
+        logger.info('Removed previous launcher ${launcher.path}');
+      }
+    } catch (e) {
+      logger.warning('Failed to remove previous launcher: $e');
+    }
+  }
+  final oldDest = priorState.destDir;
+  if (oldDest != newDestDir) {
+    try {
+      guardDestPath(oldDest);
+      final reRead =
+          InstallState.tryParse(File(p.join(oldDest, InstallState.fileName)));
+      if (reRead == null || !_sameInstallState(reRead, priorState)) {
+        logger.warning('Old destination $oldDest no longer matches the '
+            'recorded install; not deleting it.');
+        return;
+      }
+      final dir = Directory(oldDest);
+      if (await dir.exists()) {
+        await dir.delete(recursive: true);
+        logger.info('Removed previous install directory $oldDest');
+      }
+    } catch (e) {
+      logger
+          .warning('Failed to remove previous install directory $oldDest: $e');
+    }
+  }
+}
+
 /// Abstract contract for a desktop installer backend.
 abstract class DesktopInstaller {
-  /// Returns whether the app is already installed locally.
-  Future<bool> isInstalled();
+  /// Returns whether the app is already installed locally. [destDir]/
+  /// [launcherDir]/[launcherName] override the resolved defaults; Linux honors
+  /// all three, macOS and Windows only [destDir] (the rest are accepted and
+  /// ignored).
+  Future<bool> isInstalled({
+    String? destDir,
+    String? launcherDir,
+    String? launcherName,
+  });
 
   /// Installs the bundle into the local location.
   Future<InstallResult> install(InstallInput input);
@@ -152,6 +319,17 @@ class LinuxInstaller implements DesktopInstaller {
     final wasUpdated = await Directory(input.destDir).exists();
     _logger.info('Installing ${input.appName} into ${input.destDir}');
 
+    final resolvedIcon = _linuxResolvedIcon(input.icon, input.destDir);
+    final priorState = await _detectChangedPrior(
+      input.destDir,
+      appName: input.appName,
+      binaryName: input.binaryName ?? input.appName,
+      icon: resolvedIcon,
+      launcherDir: launcherDir,
+      launcherName: launcherName,
+      logger: _logger,
+    );
+
     final launcherFile = File('$launcherDir/$launcherName');
     await stageAndSwap(
       bundlePath: input.bundlePath,
@@ -162,15 +340,30 @@ class LinuxInstaller implements DesktopInstaller {
         if (!dir.existsSync()) {
           dir.createSync(recursive: true);
         }
-        final icon = desktopValue(input.icon ?? input.appName);
         final binaryName = input.binaryName ?? input.appName;
         final exec = desktopExecArg('${input.destDir}/$binaryName');
+        final icon = input.icon;
+        String iconValue;
+        if (icon == null) {
+          // No icon supplied: drop the embedded placeholder into the staging
+          // dir so it swaps into place with the bundle and dies on uninstall.
+          await File(p.join(stagingPath, 'default_icon.png'))
+              .writeAsBytes(decodeDefaultIcon());
+          iconValue = desktopValue(resolvedIcon!);
+        } else {
+          // Icon is a theme name; keep today's semantics but warn when the
+          // resolved file is missing.
+          iconValue = desktopValue(icon);
+          if (!File(icon).existsSync()) {
+            _logger.warning('Icon not found: $icon');
+          }
+        }
         await launcherFile.writeAsString('''
 [Desktop Entry]
 Type=Application
 Name=${desktopValue(input.appName)}
 Exec=$exec
-Icon=$icon
+Icon=$iconValue
 Categories=Utility;
 ''');
         // .desktop launchers must be executable to be picked up by some
@@ -180,8 +373,22 @@ Categories=Utility;
         } catch (e) {
           _logger.warning('Failed to mark launcher executable: $e');
         }
+        await _writeInstallState(
+          input: input,
+          stagingPath: stagingPath,
+          binaryName: binaryName,
+          destDir: input.destDir,
+          icon: resolvedIcon,
+          launcherDir: launcherDir,
+          launcherName: launcherName,
+        );
       },
     );
+
+    // Swap succeeded; a config change removes the previous launcher/dest.
+    if (priorState != null) {
+      await _cleanupPreviousInstall(priorState, input.destDir, _logger);
+    }
 
     // Best-effort refresh of the desktop database.
     try {
@@ -214,8 +421,10 @@ Categories=Utility;
         destDir ?? (input != null ? input.destDir : _defaultDestDir.path);
     final resolvedLauncherDir =
         launcherDir ?? (input?.launcherDir ?? defaultLauncherDir.path);
-    final resolvedLauncherName =
-        launcherName ?? (input?.launcherName ?? '$appName.desktop');
+    final resolvedLauncherName = launcherName ??
+        input?.launcherName ??
+        _recordedLauncherName(resolvedDest) ??
+        '$appName.desktop';
 
     // Safety: never delete on an empty or dangerous path.
     if (resolvedLauncherDir.trim().isEmpty ||
@@ -359,7 +568,11 @@ class MacOSInstaller implements DesktopInstaller {
   }
 
   @override
-  Future<bool> isInstalled({String? destDir}) async {
+  Future<bool> isInstalled({
+    String? destDir,
+    String? launcherDir,
+    String? launcherName,
+  }) async {
     final resolved = destDir ?? _lastInput?.destDir ?? _defaultDestDir;
     return Directory(appBundlePath(resolved)).exists();
   }
@@ -373,6 +586,15 @@ class MacOSInstaller implements DesktopInstaller {
     final appPath = appBundlePath(input.destDir);
     final wasUpdated = await Directory(appPath).exists();
     _logger.info('Installing ${input.appName} into $appPath');
+    final priorState = await _detectChangedPrior(
+      appPath,
+      appName: input.appName,
+      binaryName: input.binaryName ?? input.appName,
+      icon: input.icon,
+      launcherDir: null,
+      launcherName: null,
+      logger: _logger,
+    );
 
     await stageAndSwap(
       bundlePath: input.bundlePath,
@@ -383,8 +605,19 @@ class MacOSInstaller implements DesktopInstaller {
         if (icon != null) {
           await _applyIcon(stagingPath, icon);
         }
+        await _writeInstallState(
+          input: input,
+          stagingPath: stagingPath,
+          binaryName: input.binaryName ?? input.appName,
+          destDir: appPath,
+          icon: icon,
+        );
       },
     );
+
+    if (priorState != null) {
+      await _cleanupPreviousInstall(priorState, appPath, _logger);
+    }
 
     // Best-effort Launch Services registration of the final bundle.
     await _registerApp(appPath);
@@ -545,7 +778,7 @@ class WindowsInstaller implements DesktopInstaller {
   /// `WScript.Shell` `CreateShortcut` script. Returns the shortcut path on
   /// success; throws on failure (callers warn and continue, like macOS
   /// `_registerApp`).
-  Future<String> _createShortcut(String exePath) async {
+  Future<String> _createShortcut(String exePath, {String? iconLocation}) async {
     final dir = Directory(startMenuDir.path);
     if (!dir.existsSync()) {
       dir.createSync(recursive: true);
@@ -557,14 +790,15 @@ $ws = New-Object -ComObject WScript.Shell
 $sc = $ws.CreateShortcut('___LINK___')
 $sc.TargetPath = '___TARGET___'
 $sc.WorkingDirectory = '___WORKDIR___'
-$sc.IconLocation = '___TARGET___,0'
+$sc.IconLocation = '___ICON___'
 $sc.Save()
 ''';
     final encoded = _encodePowershellScript(
       script
           .replaceAll('___LINK___', _escapePs(lnk))
           .replaceAll('___TARGET___', _escapePs(exePath))
-          .replaceAll('___WORKDIR___', _escapePs(p.dirname(exePath))),
+          .replaceAll('___WORKDIR___', _escapePs(p.dirname(exePath)))
+          .replaceAll('___ICON___', _escapePs(iconLocation ?? '$exePath,0')),
     );
     await _runner('powershell', [
       '-NoProfile',
@@ -597,7 +831,11 @@ $sc.Save()
   }
 
   @override
-  Future<bool> isInstalled({String? destDir}) async {
+  Future<bool> isInstalled({
+    String? destDir,
+    String? launcherDir,
+    String? launcherName,
+  }) async {
     final resolved = destDir ?? _lastInput?.destDir ?? _defaultDestDir;
     return Directory(resolved).exists();
   }
@@ -609,17 +847,58 @@ $sc.Save()
     final wasUpdated = await Directory(input.destDir).exists();
     _logger.info('Installing ${input.appName} into ${input.destDir}');
 
+    final icon = input.icon;
+    final isIco = icon != null && p.extension(icon).toLowerCase() == '.ico';
+    // Resolved icon path for the shortcut: the .ico's post-swap location
+    // inside destDir. Null keeps the `exe,0` default.
+    final resolvedIconPath =
+        isIco ? p.join(input.destDir, p.basename(icon)) : null;
+    final iconLocation =
+        resolvedIconPath != null ? '$resolvedIconPath,0' : null;
+    final priorState = await _detectChangedPrior(
+      input.destDir,
+      appName: input.appName,
+      binaryName: input.binaryName ?? input.appName,
+      icon: resolvedIconPath,
+      launcherDir: null,
+      launcherName: null,
+      logger: _logger,
+    );
+
     await stageAndSwap(
       bundlePath: input.bundlePath,
       destDir: input.destDir,
       logger: _logger,
+      finalize: (stagingPath) async {
+        if (isIco) {
+          // Copy the .ico into the staging dir so it swaps into place with
+          // the bundle and dies on uninstall.
+          await File(icon).copy(p.join(stagingPath, p.basename(icon)));
+        } else if (icon != null) {
+          _logger.warning(
+              'Icon must be an .ico for Windows shortcuts, ignoring: $icon');
+        }
+        await _writeInstallState(
+          input: input,
+          stagingPath: stagingPath,
+          binaryName: input.binaryName ?? input.appName,
+          destDir: input.destDir,
+          icon: resolvedIconPath,
+        );
+      },
     );
+
+    if (priorState != null) {
+      await _cleanupPreviousInstall(priorState, input.destDir, _logger);
+    }
 
     // Best-effort Start Menu shortcut; a failure never fails the install.
     String? launcherPath;
     try {
-      launcherPath =
-          await _createShortcut(_findExecutable(input, input.destDir));
+      launcherPath = await _createShortcut(
+        _findExecutable(input, input.destDir),
+        iconLocation: iconLocation,
+      );
     } catch (e) {
       _logger.warning('Failed to create Start Menu shortcut: $e');
     }
