@@ -3,7 +3,9 @@ import 'dart:io';
 
 import 'package:flutter_desktop_installer/src/installer/desktop_entry.dart';
 import 'package:flutter_desktop_installer/src/installer/installer.dart';
+import 'package:flutter_desktop_installer/src/installer/state.dart';
 import 'package:flutter_desktop_installer/src/reporting/logger.dart';
+import 'package:flutter_desktop_installer/src/version.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -160,6 +162,63 @@ void main() {
       contains('Exec=${desktopExecArg('${destDir.path}/myapp')}'),
     );
     expect(contents, contains('Icon=${desktopValue('myapp-icon')}'));
+  });
+
+  test('no icon → embedded default_icon.png + Icon=absolute path + state file',
+      () async {
+    final tmp = await _makeTempDir();
+    final bundle = await _makeBundle(tmp, 'myapp');
+    final destDir = Directory('${tmp.path}/dest');
+    final installer =
+        LinuxInstaller(appName: 'myapp', shareDir: Directory(tmp.path));
+    final result = await installer.install(InstallInput(
+      bundlePath: bundle.path,
+      appName: 'myapp',
+      destDir: destDir.path,
+      launcherDir: '${tmp.path}/launchers',
+      launcherName: 'myapp.desktop',
+    ));
+    // The default icon lands inside destDir (post-swap).
+    expect(await File('${destDir.path}/default_icon.png').exists(), isTrue);
+    // Icon= points at the absolute post-swap path.
+    final contents = await File(result.launcherPath!).readAsString();
+    expect(contents, contains('Icon=${destDir.path}/default_icon.png'));
+    // State file present with expected fields.
+    final state =
+        InstallState.tryParse(File('${destDir.path}/${InstallState.fileName}'));
+    expect(state, isNotNull);
+    expect(state!.appName, 'myapp');
+    expect(state.binaryName, 'myapp');
+    expect(state.icon, '${destDir.path}/default_icon.png');
+    expect(state.destDir, destDir.path);
+    expect(state.launcherDir, '${tmp.path}/launchers');
+    expect(state.launcherName, 'myapp.desktop');
+    expect(state.packageVersion, packageVersion);
+  });
+
+  test('configured-but-missing icon warns; Icon keeps the theme name',
+      () async {
+    final tmp = await _makeTempDir();
+    final bundle = await _makeBundle(tmp, 'myapp');
+    final destDir = Directory('${tmp.path}/dest');
+    final warnings = StringBuffer();
+    final installer = LinuxInstaller(
+      appName: 'myapp',
+      shareDir: Directory(tmp.path),
+      logger: AppLogger(level: Level.WARNING, sink: warnings),
+    );
+    final result = await installer.install(InstallInput(
+      bundlePath: bundle.path,
+      appName: 'myapp',
+      icon: '${tmp.path}/missing-icon.png',
+      destDir: destDir.path,
+      launcherDir: '${tmp.path}/launchers',
+      launcherName: 'myapp.desktop',
+    ));
+    final contents = await File(result.launcherPath!).readAsString();
+    expect(contents,
+        contains('Icon=${desktopValue('${tmp.path}/missing-icon.png')}'));
+    expect(warnings.toString(), contains('Icon not found'));
   });
 
   test('Exec uses binaryName when provided; Name keeps appName', () async {
@@ -385,6 +444,170 @@ void main() {
     expect(await Directory('${shareDir.path}/myapp').exists(), isFalse);
   });
 
+  test('config change: rename removes old launcher, writes new one', () async {
+    final tmp = await _makeTempDir();
+    final bundle = await _makeBundle(tmp, 'myapp');
+    final shareDir = Directory('${tmp.path}/share');
+    final installer = LinuxInstaller(appName: 'myapp', shareDir: shareDir);
+    final destDir = '${shareDir.path}/installed';
+    // First install: launcher named after the old app.
+    await installer.install(InstallInput(
+      bundlePath: bundle.path,
+      appName: 'old_app',
+      destDir: destDir,
+      launcherDir: '${shareDir.path}/applications',
+      launcherName: 'old_app.desktop',
+    ));
+    final oldLauncher = File('${shareDir.path}/applications/old_app.desktop');
+    expect(await oldLauncher.exists(), isTrue);
+
+    // Second install in a fresh process with a changed appName (rename): the
+    // launcher name changes, so the previous launcher must be removed and the
+    // new one written. Dest is unchanged, so the old dest is replaced by swap.
+    final renamed = LinuxInstaller(appName: 'new_app', shareDir: shareDir);
+    await renamed.install(InstallInput(
+      bundlePath: bundle.path,
+      appName: 'new_app',
+      destDir: destDir,
+      launcherDir: '${shareDir.path}/applications',
+      launcherName: 'new_app.desktop',
+    ));
+    expect(await oldLauncher.exists(), isFalse);
+    expect(await File('${shareDir.path}/applications/new_app.desktop').exists(),
+        isTrue);
+    expect(await Directory(destDir).exists(), isTrue);
+  });
+
+  test('unchanged reinstall deletes nothing extra', () async {
+    final tmp = await _makeTempDir();
+    final bundle = await _makeBundle(tmp, 'myapp');
+    final shareDir = Directory('${tmp.path}/share');
+    final installer = LinuxInstaller(appName: 'myapp', shareDir: shareDir);
+    final destDir = '${shareDir.path}/myapp';
+    final input = InstallInput(
+      bundlePath: bundle.path,
+      appName: 'myapp',
+      destDir: destDir,
+      launcherDir: '${shareDir.path}/applications',
+      launcherName: 'myapp.desktop',
+    );
+    await installer.install(input);
+    final launcher = File('${shareDir.path}/applications/myapp.desktop');
+    expect(await launcher.exists(), isTrue);
+
+    // Same config: the swap replaces the bundle, but no *additional* cleanup
+    // runs (no launcher/dest deletion beyond the normal swap).
+    final fresh = LinuxInstaller(appName: 'myapp', shareDir: shareDir);
+    await fresh.install(input);
+
+    expect(await launcher.exists(), isTrue);
+    expect(await File('$destDir/data.txt').exists(), isTrue);
+    // No leftover staging/previous directories.
+    final leftovers = shareDir
+        .listSync()
+        .whereType<Directory>()
+        .where((d) =>
+            p.basename(d.path).contains('.staging-') ||
+            p.basename(d.path).contains('.previous-'))
+        .toList();
+    expect(leftovers, isEmpty);
+  });
+
+  test('corrupt state warns and proceeds without deleting', () async {
+    final tmp = await _makeTempDir();
+    final bundle = await _makeBundle(tmp, 'myapp');
+    final shareDir = Directory('${tmp.path}/share');
+    final installer = LinuxInstaller(appName: 'myapp', shareDir: shareDir);
+    final destDir = '${shareDir.path}/myapp';
+    await installer.install(InstallInput(
+      bundlePath: bundle.path,
+      appName: 'myapp',
+      destDir: destDir,
+      launcherDir: '${shareDir.path}/applications',
+      launcherName: 'myapp.desktop',
+    ));
+    // Corrupt the state file in place.
+    await File('$destDir/${InstallState.fileName}')
+        .writeAsString('{corrupt json');
+    final launcher = File('${shareDir.path}/applications/myapp.desktop');
+
+    final warnings = StringBuffer();
+    final fresh = LinuxInstaller(
+      appName: 'myapp',
+      shareDir: shareDir,
+      logger: AppLogger(level: Level.WARNING, sink: warnings),
+    );
+    await fresh.install(InstallInput(
+      bundlePath: bundle.path,
+      appName: 'myapp',
+      destDir: destDir,
+      launcherDir: '${shareDir.path}/applications',
+      launcherName: 'myapp.desktop',
+    ));
+
+    expect(await Directory(destDir).exists(), isTrue);
+    expect(await launcher.exists(), isTrue);
+    expect(warnings.toString(), contains('no readable state'));
+  });
+
+  test('failed install after a config change deletes nothing', () async {
+    final tmp = await _makeTempDir();
+    final bundle = await _makeBundle(tmp, 'myapp');
+    final shareDir = Directory('${tmp.path}/share');
+    final installer = LinuxInstaller(appName: 'myapp', shareDir: shareDir);
+    final destDir = '${shareDir.path}/installed';
+    await installer.install(InstallInput(
+      bundlePath: bundle.path,
+      appName: 'old_app',
+      destDir: destDir,
+      launcherDir: '${shareDir.path}/applications',
+      launcherName: 'old_app.desktop',
+    ));
+    final oldLauncher = File('${shareDir.path}/applications/old_app.desktop');
+
+    // Rename install with a missing bundle must fail and leave the old
+    // launcher + old dest untouched.
+    final renamed = LinuxInstaller(appName: 'new_app', shareDir: shareDir);
+    await expectLater(
+      renamed.install(InstallInput(
+        bundlePath: '${tmp.path}/missing-bundle',
+        appName: 'new_app',
+        destDir: destDir,
+        launcherDir: '${shareDir.path}/applications',
+        launcherName: 'new_app.desktop',
+      )),
+      throwsA(anything),
+    );
+    expect(await oldLauncher.exists(), isTrue,
+        reason: 'failed install must not delete the old launcher');
+    expect(await Directory(destDir).exists(), isTrue);
+  });
+
+  test('uninstall in a fresh process uses the recorded launcher name',
+      () async {
+    final tmp = await _makeTempDir();
+    final bundle = await _makeBundle(tmp, 'myapp');
+    final shareDir = Directory('${tmp.path}/share');
+    final installer = LinuxInstaller(appName: 'myapp', shareDir: shareDir);
+    final destDir = '${shareDir.path}/installed';
+    await installer.install(InstallInput(
+      bundlePath: bundle.path,
+      appName: 'renamed_app',
+      destDir: destDir,
+      launcherDir: '${shareDir.path}/applications',
+      launcherName: 'renamed_app.desktop',
+    ));
+    final recorded = File('${shareDir.path}/applications/renamed_app.desktop');
+    expect(await recorded.exists(), isTrue);
+
+    // A fresh installer (no _lastInput) removes the recorded (old-named)
+    // launcher plus the dest.
+    final fresh = LinuxInstaller(appName: 'myapp', shareDir: shareDir);
+    await fresh.uninstall(destDir: destDir);
+    expect(await recorded.exists(), isFalse);
+    expect(await Directory(destDir).exists(), isFalse);
+  });
+
   test('uses injected homeDir/shareDir (no real HOME writes)', () async {
     final tmp = await _makeTempDir();
     final homeDir = Directory('${tmp.path}/home')..createSync();
@@ -550,6 +773,34 @@ void main() {
       expect(runner.sawCall('lsregister', ['-f', '${appsDir.path}/myapp.app']),
           isTrue,
           reason: 'calls: ${runner.calls}');
+    });
+
+    test('install writes the InstallState file into the bundle', () async {
+      final tmp = await _makeTempDir();
+      final bundle = _makeAppBundle(tmp, 'myapp');
+      final appsDir = Directory('${tmp.path}/Applications');
+      final installer = MacOSInstaller(
+        appName: 'myapp',
+        homeDir: Directory(tmp.path),
+        applicationsDir: appsDir,
+        runner: _FakeRunner().call,
+      );
+      await installer.install(InstallInput(
+        bundlePath: bundle.path,
+        appName: 'My App',
+        binaryName: 'myapp',
+        destDir: '${appsDir.path}/myapp',
+      ));
+      final appPath = '${appsDir.path}/myapp.app';
+      final state =
+          InstallState.tryParse(File('$appPath/${InstallState.fileName}'));
+      expect(state, isNotNull);
+      expect(state!.appName, 'My App');
+      expect(state.binaryName, 'myapp');
+      expect(state.destDir, appPath);
+      expect(state.launcherDir, isNull);
+      expect(state.launcherName, isNull);
+      expect(state.packageVersion, packageVersion);
     });
 
     test('isInstalled false before install, true after', () async {
@@ -817,6 +1068,73 @@ void main() {
 
       expect(result.launcherPath, lnk);
       expect(await File(lnk).exists(), isTrue);
+    });
+
+    test('.ico icon is copied to destDir, referenced by shortcut + state file',
+        () async {
+      final tmp = await _makeTempDir();
+      final bundle = _makeWindowsBundle(tmp, 'myapp');
+      final startMenu = Directory(p.join(tmp.path, 'StartMenu'));
+      final destDir = p.join(tmp.path, 'dest');
+      final ico = File(p.join(tmp.path, 'app-icon.ico'))
+        ..writeAsStringSync('ico');
+      final runner = _FakePsRunner();
+      final installer = WindowsInstaller(
+        appName: 'myapp',
+        localAppDataDir: Directory(tmp.path),
+        startMenuDir: startMenu,
+        runner: runner.call,
+      );
+      await installer.install(InstallInput(
+        bundlePath: bundle.path,
+        appName: 'myapp',
+        icon: ico.path,
+        destDir: destDir,
+      ));
+      // The ico landed inside destDir.
+      expect(await File(p.join(destDir, 'app-icon.ico')).exists(), isTrue);
+      final script = _decodeEncodedCommand(runner.calls.single[4]);
+      expect(script,
+          contains("IconLocation = '${p.join(destDir, 'app-icon.ico')},0'"));
+      // State file present with the resolved ico path.
+      final state =
+          InstallState.tryParse(File(p.join(destDir, InstallState.fileName)));
+      expect(state, isNotNull);
+      expect(state!.icon, p.join(destDir, 'app-icon.ico'));
+      expect(state.destDir, destDir);
+      expect(state.appName, 'myapp');
+      expect(state.packageVersion, packageVersion);
+    });
+
+    test('non-.ico icon warns and shortcut keeps exe,0', () async {
+      final tmp = await _makeTempDir();
+      final bundle = _makeWindowsBundle(tmp, 'myapp');
+      final warnings = StringBuffer();
+      final runner = _FakePsRunner();
+      final installer = WindowsInstaller(
+        appName: 'myapp',
+        localAppDataDir: Directory(tmp.path),
+        startMenuDir: Directory(p.join(tmp.path, 'StartMenu')),
+        runner: runner.call,
+        logger: AppLogger(level: Level.WARNING, sink: warnings),
+      );
+      final destDir = p.join(tmp.path, 'dest');
+      final png = File(p.join(tmp.path, 'icon.png'))..writeAsStringSync('png');
+      await installer.install(InstallInput(
+        bundlePath: bundle.path,
+        appName: 'myapp',
+        icon: png.path,
+        destDir: destDir,
+      ));
+      final script = _decodeEncodedCommand(runner.calls.single[4]);
+      expect(script,
+          contains("IconLocation = '${p.join(destDir, 'myapp.exe')},0'"));
+      expect(warnings.toString(), contains('.ico'));
+      // State records no icon (resolved null for non-.ico).
+      final state =
+          InstallState.tryParse(File(p.join(destDir, InstallState.fileName)));
+      expect(state, isNotNull);
+      expect(state!.icon, isNull);
     });
 
     test('shortcut targets binaryName+.exe when that file exists', () async {

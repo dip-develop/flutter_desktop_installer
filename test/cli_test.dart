@@ -5,6 +5,7 @@ import 'package:flutter_desktop_installer/flutter_desktop_installer.dart';
 import 'package:flutter_desktop_installer/src/host/platform.dart';
 import 'package:flutter_desktop_installer/src/installer/desktop_entry.dart';
 import 'package:flutter_desktop_installer/src/installer/installer.dart';
+import 'package:flutter_desktop_installer/src/installer/state.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -98,6 +99,185 @@ flutter_desktop_installer:
       }
       expect(await Directory('${tmp.path}/dest').exists(), isFalse);
       expect(await desktop.exists(), isFalse);
+    });
+
+    test('update on a fresh machine warns + installs, exit 0', () async {
+      final tmp = Directory.systemTemp.createTempSync('runner_update_fresh_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final projectDir = Directory('${tmp.path}/project')..createSync();
+      File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
+name: update_app
+flutter:
+  uses-material-design: true
+flutter_desktop_installer:
+  installPath: ${tmp.path}/dest
+''');
+      final shareDir = Directory('${tmp.path}/share');
+
+      Future<ProcessResult> fakeRunner(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+      }) async {
+        final bundle =
+            Directory('${projectDir.path}/build/linux/x64/release/bundle')
+              ..createSync(recursive: true);
+        File('${bundle.path}/update_app').writeAsStringSync('#!/bin/sh\n');
+        return ProcessResult(0, 0, '✓ Built ${bundle.path}/update_app.\n', '');
+      }
+
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final runner = CliRunner(
+        stdout: out,
+        stderr: err,
+        processRunner: fakeRunner,
+        installerFactory: (appName) => LinuxInstaller(
+          appName: appName,
+          shareDir: shareDir,
+        ),
+        hostPlatform: PlatformKind.linux,
+      );
+      final originalCwd = Directory.current;
+      Directory.current = projectDir;
+      try {
+        expect(await runner.run(['update']), 0, reason: err.toString());
+      } finally {
+        Directory.current = originalCwd;
+      }
+      expect(await File('${tmp.path}/dest/update_app').exists(), isTrue,
+          reason: err.toString());
+      // The app was not installed before, so update warned and installed fresh.
+      expect(err.toString(), contains('nothing to update'));
+    });
+
+    test('update after an existing install prints Updated', () async {
+      final tmp = Directory.systemTemp.createTempSync('runner_update_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final projectDir = Directory('${tmp.path}/project')..createSync();
+      File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
+name: update_app
+flutter:
+  uses-material-design: true
+flutter_desktop_installer:
+  installPath: ${tmp.path}/dest
+''');
+      final shareDir = Directory('${tmp.path}/share');
+
+      Future<ProcessResult> fakeRunner(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+      }) async {
+        final bundle =
+            Directory('${projectDir.path}/build/linux/x64/release/bundle')
+              ..createSync(recursive: true);
+        File('${bundle.path}/update_app').writeAsStringSync('#!/bin/sh\n');
+        return ProcessResult(0, 0, '✓ Built ${bundle.path}/update_app.\n', '');
+      }
+
+      final runner = CliRunner(
+        stdout: StringBuffer(),
+        stderr: StringBuffer(),
+        processRunner: fakeRunner,
+        installerFactory: (appName) => LinuxInstaller(
+          appName: appName,
+          shareDir: shareDir,
+        ),
+        hostPlatform: PlatformKind.linux,
+      );
+      final originalCwd = Directory.current;
+      Directory.current = projectDir;
+      try {
+        expect(await runner.run(['install']), 0, reason: 'install failed');
+        final out = StringBuffer();
+        final err = StringBuffer();
+        final updater = CliRunner(
+          stdout: out,
+          stderr: err,
+          processRunner: fakeRunner,
+          installerFactory: (appName) => LinuxInstaller(
+            appName: appName,
+            shareDir: shareDir,
+          ),
+          hostPlatform: PlatformKind.linux,
+        );
+        expect(await updater.run(['update']), 0, reason: err.toString());
+        expect(out.toString(), contains('Updated update_app'));
+      } finally {
+        Directory.current = originalCwd;
+      }
+    });
+
+    test('rename-then-uninstall uses the recorded launcher name', () async {
+      final tmp = Directory.systemTemp.createTempSync('runner_rename_un_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final projectDir = Directory('${tmp.path}/project')..createSync();
+      File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
+name: rename_app
+flutter:
+  uses-material-design: true
+flutter_desktop_installer:
+  installPath: ${tmp.path}/dest
+''');
+      final shareDir = Directory('${tmp.path}/share');
+      // installPath is fixed, so a rename changes only the app/launcher name.
+      Directory('${tmp.path}/dest').createSync(recursive: true);
+      Directory('${shareDir.path}/applications').createSync(recursive: true);
+      File('${shareDir.path}/applications/rename_app.desktop')
+          .writeAsStringSync('old');
+
+      Future<ProcessResult> fakeRunner(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+      }) async {
+        final bundle =
+            Directory('${projectDir.path}/build/linux/x64/release/bundle')
+              ..createSync(recursive: true);
+        File('${bundle.path}/rename_app').writeAsStringSync('#!/bin/sh\n');
+        return ProcessResult(0, 0, '✓ Built ${bundle.path}/rename_app.\n', '');
+      }
+
+      final originalCwd = Directory.current;
+      Directory.current = projectDir;
+      try {
+        // Seed a state file recording the pre-rename launcher name.
+        final state = InstallState(
+          appName: 'rename_app',
+          binaryName: 'rename_app',
+          destDir: '${tmp.path}/dest',
+          launcherDir: '${shareDir.path}/applications',
+          launcherName: 'rename_app.desktop',
+          packageVersion: '0.0.1',
+          installedAt: '2026-01-01T00:00:00.000Z',
+        );
+        File('${tmp.path}/dest/${InstallState.fileName}')
+            .writeAsStringSync(jsonEncode(state.toJson()));
+
+        final runner = CliRunner(
+          stdout: StringBuffer(),
+          stderr: StringBuffer(),
+          processRunner: fakeRunner,
+          installerFactory: (appName) => LinuxInstaller(
+            appName: appName,
+            shareDir: shareDir,
+          ),
+          hostPlatform: PlatformKind.linux,
+        );
+        // Fresh process (no _lastInput): uninstall must fall back to the
+        // launcher name recorded in the state file, not the default
+        // `rename_app.desktop`.
+        expect(await runner.run(['uninstall']), 0, reason: 'uninstall failed');
+        expect(
+            await File('${shareDir.path}/applications/rename_app.desktop')
+                .exists(),
+            isFalse,
+            reason: 'uninstall must use the state-recorded launcher name');
+        expect(await Directory('${tmp.path}/dest').exists(), isFalse);
+      } finally {
+        Directory.current = originalCwd;
+      }
     });
 
     test('macOS host: builds the macos target and installs the .app bundle',
