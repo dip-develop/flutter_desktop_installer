@@ -484,7 +484,7 @@ void main() {
     );
   });
 
-  test('Exec unquoted when dest path has no reserved chars', () async {
+  test('Exec routes the dest path through desktopExecArg', () async {
     final tmp = await _makeTempDir();
     final bundle = await _makeBundle(tmp, 'myapp');
     final destDir = Directory('${tmp.path}/plaindest');
@@ -498,9 +498,13 @@ void main() {
       launcherName: 'launcher.desktop',
     ));
     final contents = await File(result.launcherPath!).readAsString();
-    // No reserved chars → desktopExecArg returns the path unchanged,
-    // unquoted.
-    expect(contents, contains('Exec=${destDir.path}/myapp'));
+    // Whether quoting happens depends on the temp path's reserved chars,
+    // which varies by platform; derive the exact Exec line via
+    // desktopExecArg so the routing contract is what's asserted.
+    expect(
+      contents,
+      contains('Exec=${desktopExecArg('${destDir.path}/myapp')}'),
+    );
   });
 
   test('desktopExecArg escapes a Windows backslash path exactly once', () {
