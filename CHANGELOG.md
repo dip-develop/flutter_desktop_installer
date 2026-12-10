@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.0
+
+- `.desktop` launcher values no longer wrapped in literal quotes (fixes
+  Exec/Name/Icon per the spec; Exec quotes only reserved characters).
+- Default app icon:
+  - Embedded neutral placeholder PNG written by Linux when no icon is
+    configured.
+  - Relative `icon:` paths resolved against the project root.
+  - Windows honors `.ico` only.
+- Config-change detection on update:
+  - Persists install state.
+  - Update/install clean up the old launcher and destination when the config
+    changes.
+  - `update` on a fresh install warns and installs.
+- Install progress output: copy-progress lines and a build-phase heartbeat.
+
 ## 0.2.0
 
 - Windows support:
