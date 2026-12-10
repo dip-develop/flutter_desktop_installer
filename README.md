@@ -34,10 +34,10 @@ It does not target, build, or package for Android or iOS.
 
 ## Installation
 
-Activate from [pub.dev](https://pub.dev/packages/flutter_desktop_installer):
+Install from [pub.dev](https://pub.dev/packages/flutter_desktop_installer):
 
 ```sh
-dart pub global activate flutter_desktop_installer
+dart install flutter_desktop_installer
 ```
 
 Or from a local checkout (development):
@@ -45,11 +45,13 @@ Or from a local checkout (development):
 ```sh
 git clone https://github.com/dip-develop/flutter_desktop_installer.git
 cd flutter_desktop_installer
-dart pub global activate --source path .
+dart install "flutter_desktop_installer@{path: $(pwd)}"
 ```
 
-Make sure your Dart pub global bin directory is on your `PATH`
-(`dart pub global` prints the location if you're unsure).
+`dart install` puts executables in `$DART_DATA_HOME/install/bin`
+(`$HOME/.local/state/Dart/install/bin` on Linux by default) and prints the
+location; if it is not on your `PATH`, the command prints a warning with the
+exact line to add to your shell config.
 
 ## Usage
 
