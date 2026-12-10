@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_desktop_installer/src/installer/copy.dart';
 import 'package:flutter_desktop_installer/src/installer/desktop_entry.dart';
 import 'package:flutter_desktop_installer/src/installer/installer.dart';
 import 'package:flutter_desktop_installer/src/installer/state.dart';
@@ -139,6 +140,25 @@ void main() {
     expect(result.destDir, destDir.path);
     expect(await File('${destDir.path}/data.txt').exists(), isTrue);
     expect(await File('${destDir.path}/myapp').exists(), isTrue);
+  });
+
+  test('install reports copy progress into the given sink', () async {
+    final tmp = await _makeTempDir();
+    final bundle = await _makeBundle(tmp, 'myapp');
+    final destDir = Directory('${tmp.path}/dest');
+    final progressSink = StringBuffer();
+    final installer =
+        LinuxInstaller(appName: 'myapp', shareDir: Directory(tmp.path));
+    await installer.install(InstallInput(
+      bundlePath: bundle.path,
+      appName: 'myapp',
+      destDir: destDir.path,
+      launcherDir: '${tmp.path}/launchers',
+      launcherName: 'myapp.desktop',
+      progress: CopyProgress(progressSink),
+    ));
+    expect(await File('${destDir.path}/data.txt').exists(), isTrue);
+    expect(progressSink.toString(), contains('  copying…'));
   });
 
   test('launcher .desktop written with correct lines', () async {

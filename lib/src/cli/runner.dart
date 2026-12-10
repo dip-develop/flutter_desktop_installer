@@ -8,10 +8,12 @@ import 'package:path/path.dart' as p;
 import '../builder/builder.dart';
 import '../discovery/project.dart';
 import '../host/platform.dart';
+import '../installer/copy.dart';
 import '../installer/installer.dart';
 import '../prerequisites/doctor.dart';
 import '../reporting/logger.dart';
 import '../version.dart';
+import 'progress.dart';
 
 /// The CLI runner for flutter_desktop_installer.
 ///
@@ -32,10 +34,14 @@ class CliRunner extends CommandRunner<int> {
     ProcessRunner? processRunner,
     DesktopInstaller Function(String appName)? installerFactory,
     PlatformKind? hostPlatform,
+    Duration firstTick = const Duration(seconds: 5),
+    Duration heartbeatInterval = const Duration(seconds: 10),
   })  : _stdout = stdout ?? defaultStdout(),
         _stderr = stderr ?? defaultStderr(),
         _processRunner = processRunner ?? defaultRunner,
         _hostPlatform = hostPlatform,
+        _firstTick = firstTick,
+        _heartbeatInterval = heartbeatInterval,
         super(
           'flutter_desktop_installer',
           'Build and install a Flutter desktop app locally.',
@@ -58,6 +64,8 @@ class CliRunner extends CommandRunner<int> {
       _installerFactory,
       _hostPlatform,
       update: false,
+      firstTick: _firstTick,
+      heartbeatInterval: _heartbeatInterval,
     ));
     addCommand(_InstallCommand(
       _stdout,
@@ -66,6 +74,8 @@ class CliRunner extends CommandRunner<int> {
       _installerFactory,
       _hostPlatform,
       update: true,
+      firstTick: _firstTick,
+      heartbeatInterval: _heartbeatInterval,
     ));
     addCommand(
         _UninstallCommand(_stdout, _stderr, _installerFactory, _hostPlatform));
@@ -105,6 +115,10 @@ class CliRunner extends CommandRunner<int> {
   /// Injected host platform override; null means detect via
   /// [PlatformKind.current] at command time.
   final PlatformKind? _hostPlatform;
+
+  /// Build heartbeat cadence injected into the install/update commands.
+  final Duration _firstTick;
+  final Duration _heartbeatInterval;
 
   static StringSink defaultStdout() => stdout;
   static StringSink defaultStderr() => stderr;
@@ -242,6 +256,8 @@ class _InstallCommand extends _SupportedCommand {
     this._installerFactory,
     PlatformKind? hostPlatform, {
     required this.update,
+    this.firstTick = const Duration(seconds: 5),
+    this.heartbeatInterval = const Duration(seconds: 10),
   })  : _logger = AppLogger(sink: stderr),
         super(
             update ? 'update' : 'install',
@@ -255,6 +271,12 @@ class _InstallCommand extends _SupportedCommand {
   final DesktopInstaller Function(String appName) _installerFactory;
   final AppLogger _logger;
 
+  /// Delay before the first build-progress heartbeat line.
+  final Duration firstTick;
+
+  /// Steady cadence of build-progress heartbeat lines after the first.
+  final Duration heartbeatInterval;
+
   @override
   FutureOr<int> run() async {
     final platform = _requireSupported();
@@ -265,7 +287,15 @@ class _InstallCommand extends _SupportedCommand {
           'Error: no Flutter project found (pubspec.yaml with a flutter: section)');
       return 64;
     }
-    final result = await AppBuilder(runner: _runner).build(project, platform);
+    _stdout.writeln(
+        'Building ${project.appName} (flutter build ${platform.buildTarget})…');
+    final result = await withHeartbeat(
+      () => AppBuilder(runner: _runner).build(project, platform),
+      _stdout,
+      project.appName,
+      firstDelay: firstTick,
+      interval: heartbeatInterval,
+    );
     if (!result.success) {
       _stderr.writeln('Error: flutter build failed');
       if (result.stderr.isNotEmpty) _stderr.writeln(result.stderr);
@@ -302,6 +332,7 @@ class _InstallCommand extends _SupportedCommand {
       _logger.warning('nothing to update, installing fresh');
     }
 
+    _stdout.writeln('Copying bundle to $destDir…');
     try {
       final installResult = await installer.install(InstallInput(
         bundlePath: result.bundlePath,
@@ -311,6 +342,7 @@ class _InstallCommand extends _SupportedCommand {
         destDir: destDir,
         launcherDir: launcherDir,
         launcherName: launcherName,
+        progress: CopyProgress(_stdout),
       ));
       _stdout.writeln(installResult.wasUpdated
           ? 'Updated ${project.appName} to ${installResult.destDir}'

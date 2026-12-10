@@ -4,11 +4,58 @@ import 'package:path/path.dart' as p;
 
 import '../reporting/logger.dart';
 
+/// Time-throttled progress counter for the copy phase. Counts files and
+/// bytes as [tick] is called, emitting at most one `'  copying…'` line to
+/// [_sink] per [interval]. [done] forces a final line (or none when nothing
+/// was copied). The emitted line is a fixed string so it is easy to test.
+class CopyProgress {
+  /// Creates a progress counter writing to [_sink], throttled to one line
+  /// per [interval].
+  CopyProgress(this._sink, {this.interval = const Duration(milliseconds: 500)});
+
+  final StringSink _sink;
+
+  /// Minimum time between two emitted lines.
+  final Duration interval;
+
+  /// Number of files copied so far.
+  int files = 0;
+
+  /// Total bytes copied so far.
+  int bytes = 0;
+
+  DateTime? _lastEmit;
+
+  /// Records one copied entity and emits a line when the throttle allows.
+  void tick(File entity) {
+    files++;
+    bytes += entity.lengthSync();
+    final now = DateTime.now();
+    final last = _lastEmit;
+    if (last != null && now.difference(last) < interval) return;
+    _lastEmit = now;
+    _sink.writeln('  copying… $files files / ${_mb()} MB');
+  }
+
+  /// Forces a final progress line; emits nothing when no file was copied.
+  void done() {
+    if (files == 0) return;
+    _sink.writeln('  copying… $files files / ${_mb()} MB');
+  }
+
+  String _mb() => (bytes / (1024 * 1024)).toStringAsFixed(1);
+}
+
 /// Recursively copies [source] into [dest].
 ///
 /// Symlinks are recreated as symlinks pointing at the same target
-/// (never traversed). Directories are created as needed.
-Future<void> copyDirectory(Directory source, Directory dest) async {
+/// (never traversed). Directories are created as needed. When [progress] is
+/// given, it is [CopyProgress.tick]'d for each file after it is copied.
+Future<void> copyDirectory(
+  Directory source,
+  Directory dest, {
+  CopyProgress? progress,
+}) async {
   if (!dest.existsSync()) {
     dest.createSync(recursive: true);
   }
@@ -27,6 +74,7 @@ Future<void> copyDirectory(Directory source, Directory dest) async {
         parent.createSync(recursive: true);
       }
       await entity.copy(target);
+      progress?.tick(entity);
     }
   }
 }
@@ -118,6 +166,7 @@ Future<void> stageAndSwap({
   required String destDir,
   required AppLogger logger,
   Future<void> Function(String stagingPath)? finalize,
+  CopyProgress? progress,
 }) async {
   guardDestPath(destDir);
   final dest = Directory(destDir);
@@ -129,7 +178,8 @@ Future<void> stageAndSwap({
     await staging.delete(recursive: true);
   }
   try {
-    await copyDirectory(Directory(bundlePath), staging);
+    await copyDirectory(Directory(bundlePath), staging, progress: progress);
+    progress?.done();
     if (finalize != null) {
       await finalize(staging.path);
     }
