@@ -3,22 +3,10 @@ import 'dart:io';
 
 import 'package:flutter_desktop_installer/flutter_desktop_installer.dart';
 import 'package:flutter_desktop_installer/src/host/platform.dart';
+import 'package:flutter_desktop_installer/src/installer/desktop_entry.dart';
 import 'package:flutter_desktop_installer/src/installer/installer.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
-
-/// Mirrors [LinuxInstaller]'s .desktop value quoting: values are wrapped in
-/// double quotes with embedded backslashes/quotes escaped. On Windows, temp
-/// paths contain backslashes, so the `Exec=` line doubles them; on Linux
-/// this is the identity for the paths used here.
-String _desktopQuoted(String value) {
-  final escaped = value
-      .replaceAll(r'\', r'\\')
-      .replaceAll('"', r'\"')
-      .replaceAll('\r', r'\r')
-      .replaceAll('\n', r'\n');
-  return '"$escaped"';
-}
 
 void main() {
   group('CliRunner', () {
@@ -98,9 +86,9 @@ flutter_desktop_installer:
       final desktop = File('${shareDir.path}/applications/wiring_app.desktop');
       expect(await desktop.exists(), isTrue);
       final contents = await desktop.readAsString();
-      expect(contents, contains('Name="wiring_app"'));
+      expect(contents, contains('Name=${desktopValue('wiring_app')}'));
       expect(contents,
-          contains('Exec=${_desktopQuoted('${tmp.path}/dest/wiring_app')}'));
+          contains('Exec=${desktopExecArg('${tmp.path}/dest/wiring_app')}'));
 
       Directory.current = projectDir;
       try {

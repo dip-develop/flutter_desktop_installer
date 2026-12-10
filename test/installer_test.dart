@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter_desktop_installer/src/installer/desktop_entry.dart';
 import 'package:flutter_desktop_installer/src/installer/installer.dart';
 import 'package:flutter_desktop_installer/src/reporting/logger.dart';
 import 'package:logging/logging.dart';
@@ -119,19 +120,6 @@ class _FakePsRunner {
   }
 }
 
-/// Mirrors [LinuxInstaller]'s .desktop value quoting: values are wrapped in
-/// double quotes with embedded backslashes/quotes escaped. On Windows, temp
-/// paths contain backslashes, so the `Exec=` line doubles them; on Linux
-/// this is the identity for the paths used here.
-String _desktopQuoted(String value) {
-  final escaped = value
-      .replaceAll(r'\', r'\\')
-      .replaceAll('"', r'\"')
-      .replaceAll('\r', r'\r')
-      .replaceAll('\n', r'\n');
-  return '"$escaped"';
-}
-
 void main() {
   test('install copies bundle tree into destDir', () async {
     final tmp = await _makeTempDir();
@@ -166,10 +154,12 @@ void main() {
       launcherName: 'myapp.desktop',
     ));
     final contents = await File(result.launcherPath!).readAsString();
-    expect(contents, contains('Name="myapp"'));
+    expect(contents, contains('Name=myapp'));
     expect(
-        contents, contains('Exec=${_desktopQuoted('${destDir.path}/myapp')}'));
-    expect(contents, contains('Icon="myapp-icon"'));
+      contents,
+      contains('Exec=${desktopExecArg('${destDir.path}/myapp')}'),
+    );
+    expect(contents, contains('Icon=${desktopValue('myapp-icon')}'));
   });
 
   test('Exec uses binaryName when provided; Name keeps appName', () async {
@@ -187,9 +177,9 @@ void main() {
       launcherName: 'myapp.desktop',
     ));
     final contents = await File(result.launcherPath!).readAsString();
-    expect(contents, contains('Name="My App Display"'));
+    expect(contents, contains('Name=${desktopValue('My App Display')}'));
     expect(contents,
-        contains('Exec=${_desktopQuoted('${destDir.path}/my_app_binary')}'));
+        contains('Exec=${desktopExecArg('${destDir.path}/my_app_binary')}'));
   });
 
   test('launcher file is executable', () async {
@@ -430,6 +420,95 @@ void main() {
       )),
       throwsA(isA<ArgumentError>()),
     );
+  });
+
+  test('desktop value escaping: backslash doubles, no wrapping', () async {
+    final tmp = await _makeTempDir();
+    final bundle = await _makeBundle(tmp, 'myapp');
+    final destDir = Directory('${tmp.path}/dest');
+    final installer =
+        LinuxInstaller(appName: r'a\b\app', shareDir: Directory(tmp.path));
+    final result = await installer.install(InstallInput(
+      bundlePath: bundle.path,
+      appName: r'a\b\app',
+      destDir: destDir.path,
+      launcherDir: '${tmp.path}/launchers',
+      launcherName: 'launcher.desktop',
+    ));
+    final contents = await File(result.launcherPath!).readAsString();
+    expect(contents, contains('Name=${desktopValue(r'a\b\app')}'));
+    // desktopValue turns `\`→`\\`; the name line carries doubled backslashes.
+    expect(contents, contains('Name=a\\\\b\\\\app'));
+  });
+
+  test('desktop value escaping: quote char stays literal, no wrapping',
+      () async {
+    final tmp = await _makeTempDir();
+    final bundle = await _makeBundle(tmp, 'myapp');
+    final destDir = Directory('${tmp.path}/dest');
+    final installer =
+        LinuxInstaller(appName: 'app with "', shareDir: Directory(tmp.path));
+    final result = await installer.install(InstallInput(
+      bundlePath: bundle.path,
+      appName: 'app with "',
+      destDir: destDir.path,
+      launcherDir: '${tmp.path}/launchers',
+      launcherName: 'launcher.desktop',
+    ));
+    final contents = await File(result.launcherPath!).readAsString();
+    // Name has no quoting mechanism: the `"` stays literal, unescaped,
+    // unwrapped.
+    expect(contents, contains('Name=${desktopValue('app with "')}'));
+    expect(contents, contains('Name=app with "'));
+  });
+
+  test('Exec quoted when dest path has reserved space', () async {
+    final tmp = await _makeTempDir();
+    final bundle = await _makeBundle(tmp, 'myapp');
+    final destDir = Directory('${tmp.path}/dest with space');
+    final installer =
+        LinuxInstaller(appName: 'myapp', shareDir: Directory(tmp.path));
+    final result = await installer.install(InstallInput(
+      bundlePath: bundle.path,
+      appName: 'myapp',
+      destDir: destDir.path,
+      launcherDir: '${tmp.path}/launchers',
+      launcherName: 'launcher.desktop',
+    ));
+    final contents = await File(result.launcherPath!).readAsString();
+    // Space is reserved → Exec takes the quoted branch; derive the exact
+    // line via desktopExecArg so the expectation is platform-independent.
+    expect(
+      contents,
+      contains('Exec=${desktopExecArg('${destDir.path}/myapp')}'),
+    );
+  });
+
+  test('Exec unquoted when dest path has no reserved chars', () async {
+    final tmp = await _makeTempDir();
+    final bundle = await _makeBundle(tmp, 'myapp');
+    final destDir = Directory('${tmp.path}/plaindest');
+    final installer =
+        LinuxInstaller(appName: 'myapp', shareDir: Directory(tmp.path));
+    final result = await installer.install(InstallInput(
+      bundlePath: bundle.path,
+      appName: 'myapp',
+      destDir: destDir.path,
+      launcherDir: '${tmp.path}/launchers',
+      launcherName: 'launcher.desktop',
+    ));
+    final contents = await File(result.launcherPath!).readAsString();
+    // No reserved chars → desktopExecArg returns the path unchanged,
+    // unquoted.
+    expect(contents, contains('Exec=${destDir.path}/myapp'));
+  });
+
+  test('desktopExecArg escapes a Windows backslash path exactly once', () {
+    expect(desktopExecArg(r'C:\apps\myapp'), '"C:\\\\apps\\\\myapp"');
+  });
+
+  test('desktopExecArg escapes backslash + quote exactly once', () {
+    expect(desktopExecArg(r'a\b"'), '"a\\\\b\\""');
   });
 
   group('MacOSInstaller', () {

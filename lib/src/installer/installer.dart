@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import '../prerequisites/doctor.dart' show ProcessRunner, defaultRunner;
 import '../reporting/logger.dart';
 import 'copy.dart';
+import 'desktop_entry.dart';
 
 /// Inputs for installing a bundle locally.
 class InstallInput {
@@ -161,13 +162,13 @@ class LinuxInstaller implements DesktopInstaller {
         if (!dir.existsSync()) {
           dir.createSync(recursive: true);
         }
-        final icon = _quote(input.icon ?? input.appName);
+        final icon = desktopValue(input.icon ?? input.appName);
         final binaryName = input.binaryName ?? input.appName;
-        final exec = _quote('${input.destDir}/$binaryName');
+        final exec = desktopExecArg('${input.destDir}/$binaryName');
         await launcherFile.writeAsString('''
 [Desktop Entry]
 Type=Application
-Name=${_quote(input.appName)}
+Name=${desktopValue(input.appName)}
 Exec=$exec
 Icon=$icon
 Categories=Utility;
@@ -200,17 +201,6 @@ Categories=Utility;
       launcherPath: launcherFile.path,
       wasUpdated: wasUpdated,
     );
-  }
-
-  /// Quotes [value] for a .desktop key: embedded quotes/newlines are
-  /// escaped, then the whole value is wrapped in double quotes.
-  static String _quote(String value) {
-    final escaped = value
-        .replaceAll(r'\', r'\\')
-        .replaceAll('"', r'\"')
-        .replaceAll('\r', r'\r')
-        .replaceAll('\n', r'\n');
-    return '"$escaped"';
   }
 
   @override
