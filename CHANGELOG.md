@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+- New `export` command: builds the app and packages the bundle into a single
+  self-extracting installer binary (the installer executable with the bundle
+  embedded). The target machine needs no Flutter or Dart SDK.
+- Export is per-OS: build one installer per target OS on a machine of that OS.
+  A manifest records the platform it was built for; running an installer on a
+  mismatched host exits with code 69.
+- New `--release`/`--debug`/`--profile` build-mode flags and `-o`/`--output`
+  for `export`.
+
 ## 0.3.0
 
 - `.desktop` launcher values no longer wrapped in literal quotes (fixes
