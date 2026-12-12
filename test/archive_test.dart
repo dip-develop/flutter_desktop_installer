@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:flutter_desktop_installer/src/pack/archive.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -65,5 +66,22 @@ void main() {
     final extractedIconPath = extractedIcon!;
     expect(p.basename(extractedIconPath), 'icon.png');
     expect(File(extractedIconPath).readAsStringSync(), 'PNG');
+  });
+
+  test('malicious traversal entry names stay under the extraction dir',
+      () async {
+    final archive = Archive()
+      ..add(ArchiveFile.string('../../evil.txt', 'pwned'))
+      ..add(ArchiveFile.directory('bundle/'));
+    final bytes = GZipEncoder().encodeBytes(TarEncoder().encodeBytes(archive));
+
+    final (bundleDir, _, _) =
+        await extractPayload(archiveBytes: bytes, into: tmp);
+
+    // Everything lands under tmp (the traversal segments are dropped), and no
+    // file escapes outDir.
+    expect(bundleDir, startsWith(tmp.path));
+    final escaped = File(p.join(tmp.path, 'evil.txt'));
+    expect(escaped.existsSync(), isFalse);
   });
 }

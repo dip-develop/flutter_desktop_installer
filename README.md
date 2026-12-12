@@ -185,8 +185,11 @@ Flags:
 |------|---------|-------------|
 | `-o`, `--output` | `<projectDir>/dist/<appName>-<platform>-installer` | Output path for the installer binary |
 | `--release` | enabled | Build the app in release mode |
-| `--debug` | — | Build the app in debug mode (mutually exclusive with `--profile`/`--release`) |
-| `--profile` | — | Build the app in profile mode (mutually exclusive with `--debug`/`--release`) |
+| `--debug` | — | Build the app in debug mode |
+| `--profile` | — | Build the app in profile mode |
+
+The mode flags select the build mode. If more than one is given, the most
+specific one wins: `--debug` > `--profile` > `--release`.
 
 macOS caveat: the exported `.app` bundle is **unsigned**. Gatekeeper may block
 first launch; run the app with "Open Anyway" in System Settings or ad-hoc sign

@@ -86,5 +86,10 @@ Future<(String bundleDir, String manifestJson, String? iconPath)>
   );
 }
 
-/// Converts an archive `/`-separated name to a platform-local path.
-String _normalize(String name) => p.joinAll(name.split('/'));
+/// Converts an archive `/`-separated name to a platform-local path. Leading
+/// `.`, `..` and `/` segments are dropped so no entry can escape the extraction
+/// directory (zip-slip guard); the payload is always the exporter's own trusted
+/// trailer, but this keeps extraction contained for any crafted input.
+String _normalize(String name) => p.joinAll(name
+    .split('/')
+    .where((seg) => seg.isNotEmpty && seg != '.' && seg != '..'));
