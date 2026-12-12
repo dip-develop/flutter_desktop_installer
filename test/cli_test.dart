@@ -6,8 +6,32 @@ import 'package:flutter_desktop_installer/src/host/platform.dart';
 import 'package:flutter_desktop_installer/src/installer/desktop_entry.dart';
 import 'package:flutter_desktop_installer/src/installer/installer.dart';
 import 'package:flutter_desktop_installer/src/installer/state.dart';
+import 'package:flutter_desktop_installer/src/pack/archive.dart';
+import 'package:flutter_desktop_installer/src/pack/manifest.dart';
+import 'package:flutter_desktop_installer/src/pack/payload.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+/// Fake installer that records the [InstallInput] it receives without doing a
+/// real install; used to exercise the no-subcommand trailer path.
+class _RecordingInstaller implements DesktopInstaller {
+  InstallInput? lastInput;
+
+  @override
+  Future<bool> isInstalled(
+      {String? destDir, String? launcherDir, String? launcherName}) async {
+    return false;
+  }
+
+  @override
+  Future<InstallResult> install(InstallInput input) async {
+    lastInput = input;
+    return InstallResult(destDir: input.destDir, wasUpdated: false);
+  }
+
+  @override
+  Future<void> uninstall({String? destDir}) async {}
+}
 
 void main() {
   group('CliRunner', () {
@@ -540,6 +564,220 @@ flutter:
       } finally {
         Directory.current = originalCwd;
       }
+    });
+
+    test('export writes to a custom -o output path with the mode flag',
+        () async {
+      final tmp = Directory.systemTemp.createTempSync('runner_export_o_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final projectDir = Directory(p.join(tmp.path, 'project'))..createSync();
+      File(p.join(projectDir.path, 'pubspec.yaml')).writeAsStringSync('''
+name: export_app
+flutter:
+  uses-material-design: true
+''');
+      final seenArgs = <List<String>>[];
+      Future<ProcessResult> fakeRunner(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+      }) async {
+        seenArgs.add(args);
+        final bundle = Directory(
+            p.join(projectDir.path, 'build', 'linux', 'x64', 'debug', 'bundle'))
+          ..createSync(recursive: true);
+        File(p.join(bundle.path, 'export_app'))
+            .writeAsStringSync('#!/bin/sh\n');
+        return ProcessResult(0, 0,
+            '✓ Built ${p.join(bundle.path, 'export_app')} (x86_64).\n', '');
+      }
+
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final runner = CliRunner(
+        stdout: out,
+        stderr: err,
+        processRunner: fakeRunner,
+        hostPlatform: PlatformKind.linux,
+      );
+      final outPath = p.join(tmp.path, 'custom_installer');
+      final originalCwd = Directory.current;
+      Directory.current = projectDir;
+      try {
+        expect(await runner.run(['export', '--debug', '-o', outPath]), 0,
+            reason: err.toString());
+      } finally {
+        Directory.current = originalCwd;
+      }
+      expect(await File(outPath).exists(), isTrue);
+      expect(seenArgs.any((a) => a.contains('--debug')), isTrue,
+          reason: 'args: $seenArgs');
+      expect(out.toString(), contains('Exported installer for export_app'));
+    });
+
+    test('export default output path is <project>/dist/<app>-<platform>',
+        () async {
+      final tmp = Directory.systemTemp.createTempSync('runner_export_def_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final projectDir = Directory(p.join(tmp.path, 'project'))..createSync();
+      File(p.join(projectDir.path, 'pubspec.yaml')).writeAsStringSync('''
+name: export_app
+flutter:
+  uses-material-design: true
+''');
+      Future<ProcessResult> fakeRunner(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+      }) async {
+        final bundle = Directory(p.join(
+            projectDir.path, 'build', 'linux', 'x64', 'release', 'bundle'))
+          ..createSync(recursive: true);
+        File(p.join(bundle.path, 'export_app'))
+            .writeAsStringSync('#!/bin/sh\n');
+        return ProcessResult(0, 0, '', '');
+      }
+
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final runner = CliRunner(
+        stdout: out,
+        stderr: err,
+        processRunner: fakeRunner,
+        hostPlatform: PlatformKind.linux,
+      );
+      final originalCwd = Directory.current;
+      Directory.current = projectDir;
+      try {
+        expect(await runner.run(['export']), 0, reason: err.toString());
+      } finally {
+        Directory.current = originalCwd;
+      }
+      final defaultPath =
+          p.join(projectDir.path, 'dist', 'export_app-linux-installer');
+      expect(await File(defaultPath).exists(), isTrue);
+      expect(out.toString(), contains('Exported installer for export_app'));
+    });
+
+    test('export with no project returns 64', () async {
+      final runner = CliRunner(
+        stdout: StringBuffer(),
+        stderr: StringBuffer(),
+        hostPlatform: PlatformKind.linux,
+      );
+      expect(await runner.run(['export']), 64);
+    });
+
+    test('export with a failing build returns 70', () async {
+      final tmp = Directory.systemTemp.createTempSync('runner_export_fail_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final projectDir = Directory(p.join(tmp.path, 'project'))..createSync();
+      File(p.join(projectDir.path, 'pubspec.yaml')).writeAsStringSync('''
+name: export_app
+flutter:
+  uses-material-design: true
+''');
+      Future<ProcessResult> fakeRunner(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+      }) async {
+        return ProcessResult(1, 1, '', 'build exploded');
+      }
+
+      final err = StringBuffer();
+      final runner = CliRunner(
+        stdout: StringBuffer(),
+        stderr: err,
+        processRunner: fakeRunner,
+        hostPlatform: PlatformKind.linux,
+      );
+      final originalCwd = Directory.current;
+      Directory.current = projectDir;
+      try {
+        expect(await runner.run(['export']), 70);
+      } finally {
+        Directory.current = originalCwd;
+      }
+      expect(err.toString(), contains('flutter build failed'));
+    });
+
+    test('no-subcommand run with a payload trailer installs and returns 0',
+        () async {
+      final tmp = Directory.systemTemp.createTempSync('runner_trailer_ok_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final exeFile = File(p.join(tmp.path, 'fake_exe'));
+      exeFile.writeAsBytesSync([1, 2, 3]);
+      final bundle = Directory(p.join(tmp.path, 'bundle'))..createSync();
+      File(p.join(bundle.path, 'app')).writeAsStringSync('data');
+      final manifest = InstallManifest(
+        appName: 'myapp',
+        binaryName: 'myapp',
+        platform: PlatformKind.current().name,
+        buildMode: 'release',
+        buildTarget: PlatformKind.current().buildTarget,
+        installerVersion: packageVersion,
+      );
+      final tarGz = await buildPayloadArchive(
+        bundlePath: bundle.path,
+        manifestJson: jsonEncode(manifest.toJson()),
+      );
+      await appendPayload(outputPath: exeFile.path, payloadBytes: tarGz);
+
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final recorder = _RecordingInstaller();
+      final called = <String>[];
+      final runner = CliRunner(
+        stdout: out,
+        stderr: err,
+        installerFactory: (name) {
+          called.add(name);
+          return recorder;
+        },
+        resolvedExecutablePath: exeFile.path,
+      );
+      expect(await runner.run([]), 0, reason: err.toString());
+      expect(called, ['myapp']);
+      expect(recorder.lastInput!.appName, 'myapp');
+      expect(recorder.lastInput!.bundlePath, isNotEmpty);
+      expect(recorder.lastInput!.icon, isNull);
+    });
+
+    test('no-subcommand run rejects a platform-mismatched payload with 69',
+        () async {
+      final tmp =
+          Directory.systemTemp.createTempSync('runner_trailer_mismatch_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final exeFile = File(p.join(tmp.path, 'fake_exe'));
+      exeFile.writeAsBytesSync([1, 2, 3]);
+      final bundle = Directory(p.join(tmp.path, 'bundle'))..createSync();
+      File(p.join(bundle.path, 'app')).writeAsStringSync('data');
+      final otherPlatform =
+          PlatformKind.current() == PlatformKind.linux ? 'windows' : 'linux';
+      final manifest = InstallManifest(
+        appName: 'myapp',
+        binaryName: 'myapp',
+        platform: otherPlatform,
+        buildMode: 'release',
+        buildTarget: PlatformKind.current().buildTarget,
+        installerVersion: packageVersion,
+      );
+      final tarGz = await buildPayloadArchive(
+        bundlePath: bundle.path,
+        manifestJson: jsonEncode(manifest.toJson()),
+      );
+      await appendPayload(outputPath: exeFile.path, payloadBytes: tarGz);
+
+      final err = StringBuffer();
+      final runner = CliRunner(
+        stdout: StringBuffer(),
+        stderr: err,
+        installerFactory: (_) => _RecordingInstaller(),
+        resolvedExecutablePath: exeFile.path,
+      );
+      expect(await runner.run([]), 69);
+      expect(err.toString(), contains('unsupported platform'));
     });
   });
 }

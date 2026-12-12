@@ -22,6 +22,9 @@ It does not target, build, or package for Android or iOS.
   `%LOCALAPPDATA%\<app>` copy + Start Menu `.lnk` on Windows)
 - 🔄 **Update in place** — `update` refreshes an existing install
 - 🧹 **Clean uninstall** — removes the bundle and the launcher
+- 📦 **Export a self-extracting installer** — `export` packages the built bundle
+  into a single standalone installer binary the target machine can run without
+  any Flutter/Dart SDK
 - ⚙️ **Zero-config defaults** — per-platform defaults (`~/.local/share/<app>`
   on Linux, `~/Applications/<app>.app` on macOS, `%LOCALAPPDATA%\<app>` on
   Windows) with optional `pubspec.yaml` overrides
@@ -159,6 +162,38 @@ flutter_desktop_installer uninstall
 ```text
 Uninstalled my_app
 ```
+
+### `export`
+
+Build for the host platform and package the bundle into a **single
+self-contained installer binary** — the running installer executable with the
+built bundle embedded. The resulting file needs **no Flutter or Dart SDK** on
+the target machine: running it installs the app locally exactly like `install`.
+
+```sh
+flutter_desktop_installer export -o ./dist/my_app
+```
+
+The installer is **per-OS**: build one per target OS on a machine of that OS
+(`export` packages the host platform's bundle). The embedded manifest records
+the platform it was built for, and running an installer on a mismatched host
+exits with code **69** (`unsupported platform`).
+
+Flags:
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-o`, `--output` | `<projectDir>/dist/<appName>-<platform>-installer` | Output path for the installer binary |
+| `--release` | enabled | Build the app in release mode |
+| `--debug` | — | Build the app in debug mode |
+| `--profile` | — | Build the app in profile mode |
+
+The mode flags select the build mode. If more than one is given, the most
+specific one wins: `--debug` > `--profile` > `--release`.
+
+macOS caveat: the exported `.app` bundle is **unsigned**. Gatekeeper may block
+first launch; run the app with "Open Anyway" in System Settings or ad-hoc sign
+it (`codesign --force --deep --sign - <path>`).
 
 ### Exit codes
 
