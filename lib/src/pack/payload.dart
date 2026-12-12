@@ -11,14 +11,14 @@ const int trailerLength = 8 + 16;
 
 String _encodeLength(int length) => length.toString().padLeft(8, '0');
 
-/// Writes [payloadBytes] followed by a 24-byte trailer to the file at
-/// [outputPath], overwriting it if it already exists.
+/// Appends [payloadBytes] followed by a 24-byte trailer to the file at
+/// [outputPath], preserving any existing contents (the installer head).
 Future<void> appendPayload({
   required String outputPath,
   required List<int> payloadBytes,
 }) async {
   final file = File(outputPath);
-  final sink = file.openWrite();
+  final sink = file.openWrite(mode: FileMode.append);
   sink.add(payloadBytes);
   sink.add(_encodeLength(payloadBytes.length).codeUnits);
   sink.add(magic.codeUnits);
@@ -59,10 +59,16 @@ bool _hasMagic(List<int> tail) {
   return true;
 }
 
-/// Reads the first [length] bytes (the payload slice) of [filePath].
+/// Reads the [length] bytes (the payload slice) immediately preceding the
+/// 24-byte trailer of [filePath] — i.e. the payload of a self-extracting
+/// installer whose head precedes it. For a payload-only file this reads from
+/// offset 0, so the behavior is identical.
 Future<Uint8List> slicePayload(String filePath, int length) async {
-  final raf = await File(filePath).open();
+  final file = File(filePath);
+  final total = await file.length();
+  final raf = await file.open();
   try {
+    await raf.setPosition(total - trailerLength - length);
     return await raf.read(length);
   } finally {
     await raf.close();

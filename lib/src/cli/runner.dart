@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/args.dart';
@@ -10,6 +11,11 @@ import '../discovery/project.dart';
 import '../host/platform.dart';
 import '../installer/copy.dart';
 import '../installer/installer.dart';
+import '../pack/archive.dart';
+import '../pack/export.dart';
+import '../pack/from_manifest.dart';
+import '../pack/manifest.dart';
+import '../pack/payload.dart';
 import '../prerequisites/doctor.dart';
 import '../reporting/logger.dart';
 import '../version.dart';
@@ -34,12 +40,15 @@ class CliRunner extends CommandRunner<int> {
     ProcessRunner? processRunner,
     DesktopInstaller Function(String appName)? installerFactory,
     PlatformKind? hostPlatform,
+    String? resolvedExecutablePath,
     Duration firstTick = const Duration(seconds: 5),
     Duration heartbeatInterval = const Duration(seconds: 10),
   })  : _stdout = stdout ?? defaultStdout(),
         _stderr = stderr ?? defaultStderr(),
         _processRunner = processRunner ?? defaultRunner,
         _hostPlatform = hostPlatform,
+        _resolvedExecutablePath =
+            resolvedExecutablePath ?? _defaultResolvedExecutable(),
         _firstTick = firstTick,
         _heartbeatInterval = heartbeatInterval,
         super(
@@ -79,12 +88,26 @@ class CliRunner extends CommandRunner<int> {
     ));
     addCommand(
         _UninstallCommand(_stdout, _stderr, _installerFactory, _hostPlatform));
+    addCommand(_ExportCommand(_stdout, _stderr, _processRunner, _hostPlatform));
   }
 
   final StringSink _stdout;
   final StringSink _stderr;
   final ProcessRunner _processRunner;
   late final DesktopInstaller Function(String appName) _installerFactory;
+
+  /// Path to the executable whose trailer drives the self-extracting run. Null
+  /// means resolve [Platform.resolvedExecutable] (symbolic links followed).
+  final String _resolvedExecutablePath;
+
+  static String _defaultResolvedExecutable() {
+    final file = File(Platform.resolvedExecutable);
+    try {
+      return file.resolveSymbolicLinksSync();
+    } catch (_) {
+      return file.absolute.path;
+    }
+  }
 
   /// Default installer factory for [hostPlatform]: builds the backend for
   /// the injected platform, or detects it at call time (null) — after the
@@ -136,12 +159,46 @@ class CliRunner extends CommandRunner<int> {
 
   @override
   Future<int> run(Iterable<String> args) async {
+    if (args.isEmpty) {
+      final fromPayload = await _tryRunFromPayload();
+      if (fromPayload != null) return fromPayload;
+    }
     try {
       return await super.run(args) ?? 64;
     } on UsageException catch (error) {
       _stderr.writeln('Error: ${error.message}');
       printUsage();
       return 64;
+    }
+  }
+
+  /// Runs as a self-extracting installer when [_resolvedExecutablePath] carries
+  /// a payload trailer and no subcommand/flag was given. Returns the exit code
+  /// when a payload was present, else null to fall through to normal dispatch.
+  Future<int?> _tryRunFromPayload() async {
+    final trailerLength = await readTrailer(_resolvedExecutablePath);
+    if (trailerLength == null) return null;
+    final slice = await slicePayload(_resolvedExecutablePath, trailerLength);
+    final into = Directory.systemTemp.createTempSync('installer_payload_');
+    try {
+      final (bundleDir, manifestJson, iconPath) =
+          await extractPayload(archiveBytes: slice, into: into);
+      final manifest = InstallManifest.fromJson(
+          jsonDecode(manifestJson) as Map<String, Object?>);
+      if (manifest.platform != PlatformKind.current().name) {
+        _stderr.writeln('unsupported platform');
+        return 69;
+      }
+      return await runInstallerFromManifest(
+        manifest: manifest,
+        bundlePath: bundleDir,
+        iconPath: iconPath,
+        installerFactory: _installerFactory,
+        stdout: _stdout,
+        stderr: _stderr,
+      );
+    } finally {
+      into.deleteSync(recursive: true);
     }
   }
 
@@ -245,6 +302,62 @@ class _InfoCommand extends _SupportedCommand {
         'installFolderName=${cfg.installFolderName ?? '(none)'}, '
         'installPath=${cfg.installPath ?? '(none)'}');
     return 0;
+  }
+}
+
+class _ExportCommand extends _SupportedCommand {
+  _ExportCommand(StringSink stdout, StringSink stderr, this._runner,
+      PlatformKind? hostPlatform)
+      : super('export', 'Build a self-extracting installer.', stdout, stderr,
+            hostPlatform) {
+    argParser.addOption(
+      'output',
+      abbr: 'o',
+      help:
+          'Output file path (default: <project>/dist/<appName>-<platform>-installer).',
+    );
+    argParser.addFlag(
+      'release',
+      help: 'Build in release mode (default).',
+    );
+    argParser.addFlag(
+      'debug',
+      help: 'Build in debug mode.',
+    );
+    argParser.addFlag(
+      'profile',
+      help: 'Build in profile mode.',
+    );
+  }
+
+  final ProcessRunner _runner;
+
+  @override
+  FutureOr<int> run() async {
+    final platform = _requireSupported();
+    if (platform == null) return 69;
+    final project = FlutterProject.find();
+    if (project == null) {
+      _stderr.writeln(
+          'Error: no Flutter project found (pubspec.yaml with a flutter: section)');
+      return 64;
+    }
+    final args = argResults;
+    final mode = switch (args) {
+      null => BuildMode.release,
+      _ when (args['debug'] as bool) => BuildMode.debug,
+      _ when (args['profile'] as bool) => BuildMode.profile,
+      _ => BuildMode.release,
+    };
+    return exportInstaller(
+      project: project,
+      platform: platform,
+      buildMode: mode,
+      outputPath: args?['output'] as String?,
+      processRunner: _runner,
+      stdout: _stdout,
+      stderr: _stderr,
+    );
   }
 }
 
