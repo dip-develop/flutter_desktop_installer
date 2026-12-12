@@ -183,6 +183,80 @@ void main() {
     expect(p.equals(legacy.path, result.bundlePath), isTrue);
   });
 
+  test('debug mode appends --debug and probes the debug bundle', () async {
+    final bundle =
+        Directory(p.join(tmp.path, 'build', 'linux', 'x64', 'debug', 'bundle'))
+          ..createSync(recursive: true);
+    List<String>? seenArgs;
+    Future<ProcessResult> runner(
+      String executable,
+      List<String> args, {
+      String? workingDirectory,
+    }) async {
+      seenArgs = args;
+      return ProcessResult(0, 0, '', '');
+    }
+
+    final project = makeProject(tmp);
+    final result = await AppBuilder(runner: runner).build(
+      project,
+      PlatformKind.linux,
+      buildMode: BuildMode.debug,
+    );
+
+    expect(seenArgs, ['build', 'linux', '--debug']);
+    expect(result.bundlePath, bundle.path);
+  });
+
+  test('profile mode appends --profile and probes the profile bundle',
+      () async {
+    final bundle = Directory(
+        p.join(tmp.path, 'build', 'linux', 'x64', 'profile', 'bundle'))
+      ..createSync(recursive: true);
+    List<String>? seenArgs;
+    Future<ProcessResult> runner(
+      String executable,
+      List<String> args, {
+      String? workingDirectory,
+    }) async {
+      seenArgs = args;
+      return ProcessResult(0, 0, '', '');
+    }
+
+    final project = makeProject(tmp);
+    final result = await AppBuilder(runner: runner).build(
+      project,
+      PlatformKind.linux,
+      buildMode: BuildMode.profile,
+    );
+
+    expect(seenArgs, ['build', 'linux', '--profile']);
+    expect(result.bundlePath, bundle.path);
+  });
+
+  test('windows debug probes the per-arch debug runner dir', () async {
+    final release = Directory(
+        p.join(tmp.path, 'build', 'windows', 'x64', 'runner', 'Debug'))
+      ..createSync(recursive: true);
+    Future<ProcessResult> runner(
+      String executable,
+      List<String> args, {
+      String? workingDirectory,
+    }) async {
+      return ProcessResult(0, 0, '', '');
+    }
+
+    final project = makeProject(tmp);
+    final result = await AppBuilder(runner: runner).build(
+      project,
+      PlatformKind.windows,
+      buildMode: BuildMode.debug,
+    );
+
+    expect(result.success, true);
+    expect(p.equals(release.path, result.bundlePath), isTrue);
+  });
+
   test('failure: exit 1 → success false, stderr captured', () async {
     Future<ProcessResult> runner(
       String executable,
