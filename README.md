@@ -17,10 +17,14 @@ It does not target, build, or package for Android or iOS.
 
 - 🔍 **Project discovery** — finds the Flutter project from `pubspec.yaml`
 - 🩺 **Prerequisite checks** — `doctor` verifies the Flutter SDK before building
+  and hints when a newer version of the tool itself is available
 - 🚀 **One-command install** — `flutter build` + copy + launcher/icon
   (XDG `.desktop` entry on Linux, `.app` bundle on macOS,
-  `%LOCALAPPDATA%\<app>` copy + Start Menu `.lnk` on Windows)
-- 🔄 **Update in place** — `update` refreshes an existing install
+  `%LOCALAPPDATA%\<app>` copy + Start Menu `.lnk` on Windows); `--launch`
+  starts the app on success
+- 🔄 **Update in place** — `update` refreshes an existing install; `--launch`
+  starts the app on success
+- 📋 **List installed apps** — `list` shows what's installed and where
 - 🧹 **Clean uninstall** — removes the bundle and the launcher
 - 📦 **Export a self-extracting installer** — `export` packages the built bundle
   into a single standalone installer binary the target machine can run without
@@ -55,6 +59,29 @@ dart install "flutter_desktop_installer@{path: $(pwd)}"
 (`$HOME/.local/state/Dart/install/bin` on Linux by default) and prints the
 location; if it is not on your `PATH`, the command prints a warning with the
 exact line to add to your shell config.
+
+### Upgrading
+
+The tool manages its own installs, so to update it you re-run the same
+`dart install` command you used originally with the latest package:
+
+```sh
+dart install flutter_desktop_installer
+```
+
+Or, for a local checkout:
+
+```sh
+dart install "flutter_desktop_installer@{path: $(pwd)}"
+```
+
+The local-checkout form re-points the install at the current checkout; if your
+checkout is stale, run `git pull` first (or fetch the new tag). Verify the
+installed version with:
+
+```sh
+flutter_desktop_installer info
+```
 
 ## Usage
 
@@ -102,6 +129,16 @@ flutter: ok - 3.24
 flutter_doctor: ok - exit code 0
 ```
 
+When a newer stable version of the tool exists on pub.dev, `doctor` prints an
+informational hint:
+
+```text
+A new version of flutter_desktop_installer is available (X.Y.Z). Run: dart install flutter_desktop_installer
+```
+
+The hint never changes `doctor`'s exit code, and it is silently skipped when
+the pub.dev fetch is unavailable (e.g. offline).
+
 ### `info`
 
 Show the detected project and its resolved configuration:
@@ -126,6 +163,16 @@ Build for the host platform (`flutter build linux` / `flutter build macos` /
 flutter_desktop_installer install
 ```
 
+With `--launch`, the installed app is started after a successful install:
+
+```sh
+flutter_desktop_installer install --launch
+```
+
+It launches via `open` on macOS, the runnable binary directly on Linux, and
+the resolved `.exe` on Windows, and prints `Launched <app>`. A launch failure
+only warns on stderr and never fails the install.
+
 ```text
 Installed my_app to /home/user/.local/share/my_app
 Launcher: /home/user/.local/share/applications/my_app.desktop
@@ -146,10 +193,40 @@ Rebuild and update an existing installation in place:
 flutter_desktop_installer update
 ```
 
+As with `install`, `--launch` starts the updated app after a successful update
+(it launches via `open` on macOS, the runnable binary on Linux, and the
+resolved `.exe` on Windows, printing `Launched <app>`):
+
+```sh
+flutter_desktop_installer update --launch
+```
+
 ```text
 Updated my_app to /home/user/.local/share/my_app
 Launcher: /home/user/.local/share/applications/my_app.desktop
 ```
+
+### `list`
+
+List the locally installed apps and their install destinations, one per line
+as `<appName>: <destDir>` (sorted by app name). It does not require a Flutter
+project:
+
+```sh
+flutter_desktop_installer list
+```
+
+```text
+my_app: /home/user/.local/share/my_app
+other_app: /home/user/.local/share/other_app
+```
+
+It prints `No apps installed.` when the registry is empty. The registry is a
+per-user JSON file the tool maintains in a platform data directory
+(`~/.local/share/flutter_desktop_installer` on Linux,
+`~/Library/Application Support/flutter_desktop_installer` on macOS,
+`%LOCALAPPDATA%\flutter_desktop_installer` on Windows); `install`/`update`
+record into it and `uninstall` removes the entry.
 
 ### `uninstall`
 
