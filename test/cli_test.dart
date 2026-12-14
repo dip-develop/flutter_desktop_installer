@@ -9,6 +9,7 @@ import 'package:flutter_desktop_installer/src/installer/state.dart';
 import 'package:flutter_desktop_installer/src/pack/archive.dart';
 import 'package:flutter_desktop_installer/src/pack/manifest.dart';
 import 'package:flutter_desktop_installer/src/pack/payload.dart';
+import 'package:flutter_desktop_installer/src/registry/app_registry.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -55,6 +56,30 @@ void main() {
       expect(code, 64);
     });
 
+    test('doctor prints update hint and exits 0 when prerequisites pass',
+        () async {
+      Future<ProcessResult> okRunner(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+      }) async {
+        return ProcessResult(0, 0, 'Flutter 3.35.0\n', '');
+      }
+
+      final out = StringBuffer();
+      final runner = CliRunner(
+        stdout: out,
+        stderr: StringBuffer(),
+        processRunner: okRunner,
+        hostPlatform: PlatformKind.linux,
+        latestVersionFetcher: () async => '0.5.0',
+      );
+      expect(await runner.run(['doctor']), 0);
+      expect(out.toString(),
+          contains('A new version of flutter_desktop_installer'));
+      expect(out.toString(), contains('0.5.0'));
+    });
+
     test('install/uninstall happy path with injected runner + installer',
         () async {
       final tmp = Directory.systemTemp.createTempSync('runner_wiring_');
@@ -88,6 +113,7 @@ flutter_desktop_installer:
 
       final err = StringBuffer();
       final out = StringBuffer();
+      final registryDir = Directory('${tmp.path}/registry');
       final runner = CliRunner(
         stdout: out,
         stderr: err,
@@ -99,6 +125,7 @@ flutter_desktop_installer:
         ),
         // The wiring test simulates a Linux host on any CI platform.
         hostPlatform: PlatformKind.linux,
+        registryDir: registryDir.path,
       );
 
       final originalCwd = Directory.current;
@@ -119,6 +146,10 @@ flutter_desktop_installer:
       // The install/update path reports the copy phase on stdout.
       expect(out.toString(), contains('Copying bundle to ${tmp.path}/dest…'));
       expect(out.toString(), contains('  copying… 2 files / 0.0 MB'));
+      // A successful install is recorded in the registry.
+      final registryApps = await AppRegistry(registryDir).list();
+      expect(registryApps.map((a) => a.appName), ['wiring_app']);
+      expect(registryApps.single.destDir, '${tmp.path}/dest');
 
       Directory.current = projectDir;
       try {
@@ -128,6 +159,64 @@ flutter_desktop_installer:
       }
       expect(await Directory('${tmp.path}/dest').exists(), isFalse);
       expect(await desktop.exists(), isFalse);
+      // Uninstall removes the app from the registry.
+      expect(await AppRegistry(registryDir).list(), isEmpty);
+    });
+
+    test('install succeeds (0) even when the registry write fails', () async {
+      final tmp = Directory.systemTemp.createTempSync('runner_reg_bad_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final projectDir = Directory('${tmp.path}/project')..createSync();
+      File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
+name: wiring_app
+flutter:
+  uses-material-design: true
+flutter_desktop_installer:
+  installPath: ${tmp.path}/dest
+''');
+      final homeDir = Directory('${tmp.path}/home')..createSync();
+      final shareDir = Directory('${tmp.path}/share');
+
+      Future<ProcessResult> fakeRunner(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+      }) async {
+        final bundle =
+            Directory('${projectDir.path}/build/linux/x64/release/bundle')
+              ..createSync(recursive: true);
+        File('${bundle.path}/wiring_app').writeAsStringSync('#!/bin/sh\n');
+        return ProcessResult(
+            0, 0, '✓ Built ${bundle.path}/wiring_app (x86_64).\n', '');
+      }
+
+      final err = StringBuffer();
+      // A file sitting where the registry directory would be created makes the
+      // mkdir/write throw, so the best-effort upsert fails without changing
+      // the exit code.
+      File('${tmp.path}/not_a_dir').writeAsStringSync('i am a file');
+      final runner = CliRunner(
+        stdout: StringBuffer(),
+        stderr: err,
+        processRunner: fakeRunner,
+        installerFactory: (appName) => LinuxInstaller(
+          appName: appName,
+          homeDir: homeDir,
+          shareDir: shareDir,
+        ),
+        hostPlatform: PlatformKind.linux,
+        registryDir: '${tmp.path}/not_a_dir/registry',
+      );
+
+      final originalCwd = Directory.current;
+      Directory.current = projectDir;
+      try {
+        expect(await runner.run(['install']), 0, reason: err.toString());
+      } finally {
+        Directory.current = originalCwd;
+      }
+      expect(err.toString(),
+          contains('Warning: could not record install in registry:'));
     });
 
     test('install shows a build phase line and a heartbeat while building',
@@ -189,6 +278,123 @@ flutter_desktop_installer:
           contains('Building wiring_app (flutter build linux)…'));
       expect(out.toString(), contains('  still building wiring_app ('));
       expect(out.toString(), contains('Copying bundle to ${tmp.path}/dest…'));
+    });
+
+    test('install --launch runs the injected launcher and exits 0', () async {
+      final tmp = Directory.systemTemp.createTempSync('runner_launch_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final projectDir = Directory('${tmp.path}/project')..createSync();
+      File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
+name: launch_app
+flutter:
+  uses-material-design: true
+flutter_desktop_installer:
+  installPath: ${tmp.path}/dest
+''');
+      final homeDir = Directory('${tmp.path}/home')..createSync();
+      final shareDir = Directory('${tmp.path}/share');
+
+      Future<ProcessResult> fakeRunner(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+      }) async {
+        final bundle =
+            Directory('${projectDir.path}/build/linux/x64/release/bundle')
+              ..createSync(recursive: true);
+        File('${bundle.path}/launch_app').writeAsStringSync('#!/bin/sh\n');
+        return ProcessResult(
+            0, 0, '✓ Built ${bundle.path}/launch_app (x86_64).\n', '');
+      }
+
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final launched = <(String, List<String>)>[];
+      final runner = CliRunner(
+        stdout: out,
+        stderr: err,
+        processRunner: fakeRunner,
+        installerFactory: (appName) => LinuxInstaller(
+          appName: appName,
+          homeDir: homeDir,
+          shareDir: shareDir,
+        ),
+        hostPlatform: PlatformKind.linux,
+        launcher: (executable, args) async {
+          launched.add((executable, args));
+        },
+      );
+
+      final originalCwd = Directory.current;
+      Directory.current = projectDir;
+      try {
+        expect(await runner.run(['install', '--launch']), 0,
+            reason: err.toString());
+      } finally {
+        Directory.current = originalCwd;
+      }
+      // The injected launcher ran, not a real process.
+      expect(launched, hasLength(1));
+      expect(launched.single.$1, p.join(tmp.path, 'dest', 'launch_app'));
+      expect(launched.single.$2, isEmpty);
+      expect(out.toString(), contains('Launched launch_app'));
+    });
+
+    test('a failing injected launcher keeps install at exit 0', () async {
+      final tmp = Directory.systemTemp.createTempSync('runner_launch_fail_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final projectDir = Directory('${tmp.path}/project')..createSync();
+      File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
+name: launch_app
+flutter:
+  uses-material-design: true
+flutter_desktop_installer:
+  installPath: ${tmp.path}/dest
+''');
+      final homeDir = Directory('${tmp.path}/home')..createSync();
+      final shareDir = Directory('${tmp.path}/share');
+
+      Future<ProcessResult> fakeRunner(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+      }) async {
+        final bundle =
+            Directory('${projectDir.path}/build/linux/x64/release/bundle')
+              ..createSync(recursive: true);
+        File('${bundle.path}/launch_app').writeAsStringSync('#!/bin/sh\n');
+        return ProcessResult(
+            0, 0, '✓ Built ${bundle.path}/launch_app (x86_64).\n', '');
+      }
+
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final runner = CliRunner(
+        stdout: out,
+        stderr: err,
+        processRunner: fakeRunner,
+        installerFactory: (appName) => LinuxInstaller(
+          appName: appName,
+          homeDir: homeDir,
+          shareDir: shareDir,
+        ),
+        hostPlatform: PlatformKind.linux,
+        launcher: (executable, args) async {
+          throw StateError('boom');
+        },
+      );
+
+      final originalCwd = Directory.current;
+      Directory.current = projectDir;
+      try {
+        expect(await runner.run(['install', '--launch']), 0,
+            reason: err.toString());
+      } finally {
+        Directory.current = originalCwd;
+      }
+      // A launch failure warns but must not change the install's exit code.
+      expect(err.toString(), contains('Warning: could not launch launch_app:'));
+      expect(out.toString(), isNot(contains('Launched launch_app')));
     });
 
     test('update on a fresh machine warns + installs, exit 0', () async {
@@ -563,6 +769,93 @@ flutter:
         }
       } finally {
         Directory.current = originalCwd;
+      }
+    });
+
+    test('list prints installed apps as name: dest and exits 0', () async {
+      final tmp = Directory.systemTemp.createTempSync('runner_list_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final registry = AppRegistry(Directory(p.join(tmp.path, 'registry')));
+      await registry.upsert(const InstalledApp(
+        appName: 'zebra',
+        destDir: '/opt/zebra',
+        installedAt: '2026-01-01T00:00:00.000Z',
+      ));
+      await registry.upsert(const InstalledApp(
+        appName: 'alpha',
+        destDir: '/opt/alpha',
+        installedAt: '2026-01-01T00:00:00.000Z',
+      ));
+
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final runner = CliRunner(
+        stdout: out,
+        stderr: err,
+        hostPlatform: PlatformKind.linux,
+        registryDir: p.join(tmp.path, 'registry'),
+      );
+      expect(await runner.run(['list']), 0, reason: err.toString());
+      // Sorted by appName regardless of insertion order.
+      expect(out.toString(), 'alpha: /opt/alpha\nzebra: /opt/zebra\n');
+    });
+
+    test('list prints "No apps installed." and exits 0 when registry is empty',
+        () async {
+      final tmp = Directory.systemTemp.createTempSync('runner_list_empty_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final out = StringBuffer();
+      final err = StringBuffer();
+      final runner = CliRunner(
+        stdout: out,
+        stderr: err,
+        hostPlatform: PlatformKind.linux,
+        registryDir: p.join(tmp.path, 'registry'),
+      );
+      expect(await runner.run(['list']), 0, reason: err.toString());
+      expect(out.toString(), 'No apps installed.\n');
+    });
+
+    test('list with a corrupt registry degrades to empty and exits 0',
+        () async {
+      final tmp = Directory.systemTemp.createTempSync('runner_list_bad_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      // A registry that is a file (not a directory) cannot be read; the
+      // tolerant AppRegistry.load() returns {} so list degrades to empty.
+      File(p.join(tmp.path, 'registry')).writeAsStringSync('i am a file');
+      final out = StringBuffer();
+      final runner = CliRunner(
+        stdout: out,
+        stderr: StringBuffer(),
+        hostPlatform: PlatformKind.linux,
+        registryDir: p.join(tmp.path, 'registry'),
+      );
+      expect(await runner.run(['list']), 0);
+      expect(out.toString(), 'No apps installed.\n');
+    });
+
+    test('list works without a Flutter project and on every supported kind',
+        () async {
+      final tmp = Directory.systemTemp.createTempSync('runner_list_gate_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      for (final kind in PlatformKind.values) {
+        final registryDir = Directory(p.join(tmp.path, 'reg_${kind.name}'));
+        await AppRegistry(registryDir).upsert(const InstalledApp(
+          appName: 'app',
+          destDir: '/opt/app',
+          installedAt: '2026-01-01T00:00:00.000Z',
+        ));
+        final out = StringBuffer();
+        final err = StringBuffer();
+        final runner = CliRunner(
+          stdout: out,
+          stderr: err,
+          hostPlatform: kind,
+          registryDir: registryDir.path,
+        );
+        expect(await runner.run(['list']), 0,
+            reason: 'kind: $kind, stderr: $err');
+        expect(out.toString(), 'app: /opt/app\n', reason: 'kind: $kind');
       }
     });
 
