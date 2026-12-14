@@ -190,4 +190,61 @@ void main() {
       expect(report.exitCode, 1);
     });
   });
+
+  group('update hint', () {
+    test('newer version sets updateHint but keeps exitCode 0', () async {
+      final report = await Doctor(
+        runner: okRunner,
+        latestVersionFetcher: () async => '0.5.0',
+      ).run(platform: PlatformKind.linux);
+      expect(report.updateHint, isNotNull);
+      expect(report.updateHint, contains('0.5.0'));
+      // The hint is informational only: prerequisites still pass.
+      expect(report.passed, true);
+      expect(report.exitCode, 0);
+    });
+
+    test('newer version does not clear a failing exitCode', () async {
+      Future<ProcessResult> absent(
+        String executable,
+        List<String> args, {
+        String? workingDirectory,
+      }) async {
+        return ProcessResult(0, 127, '', '');
+      }
+
+      final report = await Doctor(
+        runner: absent,
+        latestVersionFetcher: () async => '0.5.0',
+      ).run(platform: PlatformKind.linux);
+      expect(report.updateHint, isNotNull);
+      // A prerequisite failure still fails the doctor, hint notwithstanding.
+      expect(report.exitCode, 1);
+    });
+
+    test('older version yields no hint', () async {
+      final report = await Doctor(
+        runner: okRunner,
+        latestVersionFetcher: () async => '0.3.0',
+      ).run(platform: PlatformKind.linux);
+      expect(report.updateHint, isNull);
+      expect(report.exitCode, 0);
+    });
+
+    test('fetcher returning null (network down) yields no hint', () async {
+      final report = await Doctor(
+        runner: okRunner,
+        latestVersionFetcher: () async => null,
+      ).run(platform: PlatformKind.linux);
+      expect(report.updateHint, isNull);
+      expect(report.exitCode, 0);
+    });
+
+    test('no fetcher injected stays hermetic with no hint', () async {
+      final report =
+          await Doctor(runner: okRunner).run(platform: PlatformKind.linux);
+      expect(report.updateHint, isNull);
+      expect(report.exitCode, 0);
+    });
+  });
 }

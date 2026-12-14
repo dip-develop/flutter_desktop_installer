@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import '../host/platform.dart';
+import '../version.dart';
+import 'latest_version.dart';
 
 /// Injectable runner for external processes.
 ///
@@ -37,10 +39,15 @@ class DoctorCheck {
 /// Aggregate result of all doctor checks.
 class DoctorReport {
   /// Creates a report from [checks].
-  DoctorReport(this.checks);
+  DoctorReport(this.checks, {this.updateHint});
 
   /// All checks that were run.
   final List<DoctorCheck> checks;
+
+  /// Informational update hint when a newer package version is available;
+  /// `null` when up to date or the version lookup was skipped/failed. Never
+  /// affects [passed] or [exitCode].
+  final String? updateHint;
 
   /// `true` if every check passed.
   bool get passed => checks.every((c) => c.ok);
@@ -60,10 +67,14 @@ class DoctorReport {
 /// Ninja), which `flutter build macos` requires.
 class Doctor {
   /// Creates a doctor. Optionally injects a [runner] for testing; defaults
-  /// to [Process.run].
-  Doctor({ProcessRunner? runner}) : _runner = runner ?? defaultRunner;
+  /// to [Process.run]. [latestVersionFetcher] injects the pub.dev version
+  /// lookup; when null (the default) no lookup runs, keeping doctor hermetic.
+  Doctor({ProcessRunner? runner, LatestVersionFetcher? latestVersionFetcher})
+      : _runner = runner ?? defaultRunner,
+        _latestVersionFetcher = latestVersionFetcher;
 
   final ProcessRunner _runner;
+  final LatestVersionFetcher? _latestVersionFetcher;
 
   /// Runs all checks for [platform] and returns a [DoctorReport]. Never
   /// throws.
@@ -74,6 +85,7 @@ class Doctor {
   Future<DoctorReport> run({
     PlatformKind? platform,
     ProcessRunner? runner,
+    LatestVersionFetcher? latestVersionFetcher,
   }) async {
     final effective = runner ?? _runner;
     final kind = platform ?? _detectHost();
@@ -92,7 +104,20 @@ class Doctor {
       case PlatformKind.linux:
         checks.add(await _checkDoctor(effective));
     }
-    return DoctorReport(checks);
+    return DoctorReport(checks,
+        updateHint: await _updateHint(
+          latestVersionFetcher ?? _latestVersionFetcher,
+        ));
+  }
+
+  /// Resolves the update hint from [fetcher], or `null` when no fetcher is
+  /// given (hermetic default). Runs only after checks are evaluated so a slow
+  /// or failing lookup never blocks the report.
+  Future<String?> _updateHint(LatestVersionFetcher? fetcher) async {
+    if (fetcher == null) return null;
+    final latest = await fetcher();
+    return packageUpdateHint(
+        currentVersion: packageVersion, latestVersion: latest);
   }
 
   /// Detected host platform, or [PlatformKind.linux] when unrecognized.
