@@ -283,13 +283,13 @@ flutter_desktop_installer:
     test('install --launch runs the injected launcher and exits 0', () async {
       final tmp = Directory.systemTemp.createTempSync('runner_launch_');
       addTearDown(() => tmp.deleteSync(recursive: true));
-      final projectDir = Directory('${tmp.path}/project')..createSync();
-      File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
+      final projectDir = Directory(p.join(tmp.path, 'project'))..createSync();
+      File(p.join(projectDir.path, 'pubspec.yaml')).writeAsStringSync('''
 name: launch_app
 flutter:
   uses-material-design: true
 flutter_desktop_installer:
-  installPath: ${tmp.path}/dest
+  installPath: ${p.join(tmp.path, 'dest')}
 ''');
       final homeDir = Directory('${tmp.path}/home')..createSync();
       final shareDir = Directory('${tmp.path}/share');

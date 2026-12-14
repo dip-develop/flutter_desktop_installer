@@ -36,8 +36,11 @@ void main() {
 
     test('macos ends under Library/Application Support', () {
       final dir = defaultRegistryDirFor(PlatformKind.macos);
+      // defaultRegistryDirFor joins with the host's separator, so normalize
+      // to '/' before asserting the cross-platform suffix.
+      final normalized = dir.replaceAll(r'\', '/');
       expect(
-        dir,
+        normalized,
         endsWith('Library/Application Support/flutter_desktop_installer'),
       );
     });
