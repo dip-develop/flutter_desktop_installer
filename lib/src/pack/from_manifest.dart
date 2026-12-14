@@ -1,6 +1,7 @@
 import '../host/platform.dart';
 import '../installer/copy.dart';
 import '../installer/installer.dart';
+import '../registry/app_registry.dart';
 import 'manifest.dart';
 
 /// Runs an install from a rehydrated payload manifest.
@@ -17,6 +18,7 @@ Future<int> runInstallerFromManifest({
   required String bundlePath,
   String? iconPath,
   required DesktopInstaller Function(String appName) installerFactory,
+  AppRegistry? registry,
   required StringSink stdout,
   required StringSink stderr,
 }) async {
@@ -47,6 +49,17 @@ Future<int> runInstallerFromManifest({
     final launcherPath = result.launcherPath;
     if (launcherPath != null) {
       stdout.writeln('Launcher: $launcherPath');
+    }
+    if (registry != null) {
+      try {
+        await registry.upsert(InstalledApp(
+          appName: manifest.appName,
+          destDir: result.destDir,
+          installedAt: DateTime.now().toIso8601String(),
+        ));
+      } catch (e) {
+        stderr.writeln('Warning: could not record install in registry: $e');
+      }
     }
     return 0;
   } catch (error) {

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+- `doctor` hints when a newer tool version is available on pub.dev.
+- New `list` command: shows the per-user install registry with each installed
+  app's name, destination and version.
+- New `install`/`update --launch` flag: starts the app after a successful
+  install or update.
+- Documented the upgrade process in the README, including how to re-run the
+  latest installer.
+
 ## 0.4.0
 
 - New `export` command: builds the app and packages the bundle into a single

@@ -11,12 +11,15 @@ import '../discovery/project.dart';
 import '../host/platform.dart';
 import '../installer/copy.dart';
 import '../installer/installer.dart';
+import '../launch/launcher.dart';
 import '../pack/archive.dart';
 import '../pack/export.dart';
 import '../pack/from_manifest.dart';
 import '../pack/manifest.dart';
 import '../pack/payload.dart';
 import '../prerequisites/doctor.dart';
+import '../prerequisites/latest_version.dart';
+import '../registry/app_registry.dart';
 import '../reporting/logger.dart';
 import '../version.dart';
 import 'progress.dart';
@@ -41,14 +44,22 @@ class CliRunner extends CommandRunner<int> {
     DesktopInstaller Function(String appName)? installerFactory,
     PlatformKind? hostPlatform,
     String? resolvedExecutablePath,
+    String? registryDir,
+    AppLauncher? launcher,
     Duration firstTick = const Duration(seconds: 5),
     Duration heartbeatInterval = const Duration(seconds: 10),
+    LatestVersionFetcher? latestVersionFetcher,
   })  : _stdout = stdout ?? defaultStdout(),
         _stderr = stderr ?? defaultStderr(),
         _processRunner = processRunner ?? defaultRunner,
+        _launcher = launcher ?? defaultAppLauncher,
+        _latestVersionFetcher =
+            latestVersionFetcher ?? defaultLatestVersionFetcher,
         _hostPlatform = hostPlatform,
         _resolvedExecutablePath =
             resolvedExecutablePath ?? _defaultResolvedExecutable(),
+        _registry = AppRegistry(Directory(registryDir ??
+            defaultRegistryDirFor(hostPlatform ?? PlatformKind.current()))),
         _firstTick = firstTick,
         _heartbeatInterval = heartbeatInterval,
         super(
@@ -64,7 +75,8 @@ class CliRunner extends CommandRunner<int> {
       help: 'Show the version and exit.',
     );
 
-    addCommand(_DoctorCommand(_stdout, _stderr, _processRunner, _hostPlatform));
+    addCommand(_DoctorCommand(_stdout, _stderr, _processRunner, _hostPlatform,
+        _latestVersionFetcher));
     addCommand(_InfoCommand(_stdout, _stderr, _hostPlatform));
     addCommand(_InstallCommand(
       _stdout,
@@ -72,6 +84,8 @@ class CliRunner extends CommandRunner<int> {
       _processRunner,
       _installerFactory,
       _hostPlatform,
+      _registry,
+      _launcher,
       update: false,
       firstTick: _firstTick,
       heartbeatInterval: _heartbeatInterval,
@@ -82,19 +96,28 @@ class CliRunner extends CommandRunner<int> {
       _processRunner,
       _installerFactory,
       _hostPlatform,
+      _registry,
+      _launcher,
       update: true,
       firstTick: _firstTick,
       heartbeatInterval: _heartbeatInterval,
     ));
-    addCommand(
-        _UninstallCommand(_stdout, _stderr, _installerFactory, _hostPlatform));
+    addCommand(_UninstallCommand(
+        _stdout, _stderr, _installerFactory, _hostPlatform, _registry));
+    addCommand(_ListCommand(
+        _stdout, _stderr, _registry, _hostPlatform ?? PlatformKind.current()));
     addCommand(_ExportCommand(_stdout, _stderr, _processRunner, _hostPlatform));
   }
 
   final StringSink _stdout;
   final StringSink _stderr;
   final ProcessRunner _processRunner;
+  final AppLauncher _launcher;
+  final LatestVersionFetcher _latestVersionFetcher;
   late final DesktopInstaller Function(String appName) _installerFactory;
+
+  /// Install registry shared by install/uninstall and the self-extracting path.
+  final AppRegistry _registry;
 
   /// Path to the executable whose trailer drives the self-extracting run. Null
   /// means resolve [Platform.resolvedExecutable] (symbolic links followed).
@@ -194,6 +217,7 @@ class CliRunner extends CommandRunner<int> {
         bundlePath: bundleDir,
         iconPath: iconPath,
         installerFactory: _installerFactory,
+        registry: _registry,
         stdout: _stdout,
         stderr: _stderr,
       );
@@ -261,19 +285,27 @@ abstract class _SupportedCommand extends Command<int> {
 
 class _DoctorCommand extends _SupportedCommand {
   _DoctorCommand(StringSink stdout, StringSink stderr, this._runner,
-      PlatformKind? hostPlatform)
+      PlatformKind? hostPlatform, this._latestVersionFetcher)
       : super('doctor', 'Check prerequisites.', stdout, stderr, hostPlatform);
 
   final ProcessRunner _runner;
+  final LatestVersionFetcher _latestVersionFetcher;
 
   @override
   FutureOr<int> run() async {
     final platform = _requireSupported();
     if (platform == null) return 69;
-    final report = await Doctor(runner: _runner).run(platform: platform);
+    final report = await Doctor(
+      runner: _runner,
+      latestVersionFetcher: _latestVersionFetcher,
+    ).run(platform: platform);
     for (final check in report.checks) {
       _stdout.writeln(
           '${check.name}: ${check.ok ? 'ok' : 'FAIL'} - ${check.detail}');
+    }
+    final hint = report.updateHint;
+    if (hint != null) {
+      _stdout.writeln(hint);
     }
     return report.exitCode;
   }
@@ -367,7 +399,9 @@ class _InstallCommand extends _SupportedCommand {
     StringSink stderr,
     this._runner,
     this._installerFactory,
-    PlatformKind? hostPlatform, {
+    PlatformKind? hostPlatform,
+    this._registry,
+    this._launcher, {
     required this.update,
     this.firstTick = const Duration(seconds: 5),
     this.heartbeatInterval = const Duration(seconds: 10),
@@ -377,12 +411,19 @@ class _InstallCommand extends _SupportedCommand {
             update ? 'Update the installed app.' : 'Install the app locally.',
             stdout,
             stderr,
-            hostPlatform);
+            hostPlatform) {
+    argParser.addFlag(
+      'launch',
+      help: 'Launch the installed app after install.',
+    );
+  }
 
   final bool update;
   final ProcessRunner _runner;
   final DesktopInstaller Function(String appName) _installerFactory;
   final AppLogger _logger;
+  final AppRegistry _registry;
+  final AppLauncher _launcher;
 
   /// Delay before the first build-progress heartbeat line.
   final Duration firstTick;
@@ -464,10 +505,44 @@ class _InstallCommand extends _SupportedCommand {
       if (launcherPath != null) {
         _stdout.writeln('Launcher: $launcherPath');
       }
+      await _recordInstall(project.appName, installResult.destDir);
+      if (argResults!['launch'] as bool) {
+        await _launch(project, installResult.destDir);
+      }
       return 0;
     } catch (error) {
       _stderr.writeln('Error: install failed: $error');
       return 70;
+    }
+  }
+
+  /// Best-effort launch of the freshly installed app; a launch failure must
+  /// never change the command's exit code.
+  Future<void> _launch(FlutterProject project, String destDir) async {
+    try {
+      final (exe, launchArgs) = resolveLaunchCommand(
+        platform: _hostPlatform ?? PlatformKind.current(),
+        destDir: destDir,
+        binaryName: project.binaryName,
+      );
+      await _launcher(exe, launchArgs);
+      _stdout.writeln('Launched ${project.appName}');
+    } catch (e) {
+      _stderr.writeln('Warning: could not launch ${project.appName}: $e');
+    }
+  }
+
+  /// Best-effort record of a successful install; a registry failure must not
+  /// change the command's exit code.
+  Future<void> _recordInstall(String appName, String destDir) async {
+    try {
+      await _registry.upsert(InstalledApp(
+        appName: appName,
+        destDir: destDir,
+        installedAt: DateTime.now().toIso8601String(),
+      ));
+    } catch (e) {
+      _stderr.writeln('Warning: could not record install in registry: $e');
     }
   }
 
@@ -485,9 +560,11 @@ class _UninstallCommand extends _SupportedCommand {
     StringSink stderr,
     this._installerFactory,
     PlatformKind? hostPlatform,
+    this._registry,
   ) : super('uninstall', 'Uninstall the app.', stdout, stderr, hostPlatform);
 
   final DesktopInstaller Function(String appName) _installerFactory;
+  final AppRegistry _registry;
 
   @override
   FutureOr<int> run() async {
@@ -507,10 +584,45 @@ class _UninstallCommand extends _SupportedCommand {
     try {
       await installer.uninstall(destDir: destDir);
       _stdout.writeln('Uninstalled ${project.appName}');
+      // Best-effort removal; a registry failure must not change the exit code.
+      try {
+        await _registry.remove(project.appName);
+      } catch (e) {
+        _stderr.writeln('Warning: could not remove app from registry: $e');
+      }
       return 0;
     } catch (error) {
       _stderr.writeln('Error: uninstall failed: $error');
       return 70;
     }
+  }
+}
+
+class _ListCommand extends _SupportedCommand {
+  _ListCommand(StringSink stdout, StringSink stderr, this._registry,
+      PlatformKind? hostPlatform)
+      : super('list', 'List locally installed apps.', stdout, stderr,
+            hostPlatform);
+
+  final AppRegistry _registry;
+
+  @override
+  FutureOr<int> run() async {
+    if (_requireSupported() == null) return 69;
+    final List<InstalledApp> apps;
+    try {
+      apps = await _registry.list();
+    } catch (error) {
+      _stderr.writeln('Failed to read install registry: $error');
+      return 70;
+    }
+    if (apps.isEmpty) {
+      _stdout.writeln('No apps installed.');
+      return 0;
+    }
+    for (final app in apps) {
+      _stdout.writeln('${app.appName}: ${app.destDir}');
+    }
+    return 0;
   }
 }
