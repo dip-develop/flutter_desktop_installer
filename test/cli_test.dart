@@ -13,6 +13,21 @@ import 'package:flutter_desktop_installer/src/registry/app_registry.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+/// Deletes [dir], retrying briefly so a transient Windows file lock (a
+/// just-built bundle still being scanned after the install/copy/export phase)
+/// does not tear the test down with a [FileSystemException].
+Future<void> _deleteTemp(Directory dir) async {
+  for (var attempt = 0;; attempt++) {
+    try {
+      dir.deleteSync(recursive: true);
+      return;
+    } on FileSystemException {
+      if (attempt >= 5) rethrow;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  }
+}
+
 /// Fake installer that records the [InstallInput] it receives without doing a
 /// real install; used to exercise the no-subcommand trailer path.
 class _RecordingInstaller implements DesktopInstaller {
@@ -83,7 +98,7 @@ void main() {
     test('install/uninstall happy path with injected runner + installer',
         () async {
       final tmp = Directory.systemTemp.createTempSync('runner_wiring_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       final projectDir = Directory('${tmp.path}/project')..createSync();
       File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
 name: wiring_app
@@ -165,7 +180,7 @@ flutter_desktop_installer:
 
     test('install succeeds (0) even when the registry write fails', () async {
       final tmp = Directory.systemTemp.createTempSync('runner_reg_bad_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       final projectDir = Directory('${tmp.path}/project')..createSync();
       File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
 name: wiring_app
@@ -222,7 +237,7 @@ flutter_desktop_installer:
     test('install shows a build phase line and a heartbeat while building',
         () async {
       final tmp = Directory.systemTemp.createTempSync('runner_heartbeat_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       final projectDir = Directory('${tmp.path}/project')..createSync();
       File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
 name: wiring_app
@@ -282,7 +297,7 @@ flutter_desktop_installer:
 
     test('install --launch runs the injected launcher and exits 0', () async {
       final tmp = Directory.systemTemp.createTempSync('runner_launch_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       final projectDir = Directory(p.join(tmp.path, 'project'))..createSync();
       File(p.join(projectDir.path, 'pubspec.yaml')).writeAsStringSync('''
 name: launch_app
@@ -342,7 +357,7 @@ flutter_desktop_installer:
 
     test('a failing injected launcher keeps install at exit 0', () async {
       final tmp = Directory.systemTemp.createTempSync('runner_launch_fail_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       final projectDir = Directory('${tmp.path}/project')..createSync();
       File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
 name: launch_app
@@ -399,7 +414,7 @@ flutter_desktop_installer:
 
     test('update on a fresh machine warns + installs, exit 0', () async {
       final tmp = Directory.systemTemp.createTempSync('runner_update_fresh_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       final projectDir = Directory('${tmp.path}/project')..createSync();
       File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
 name: update_app
@@ -449,7 +464,7 @@ flutter_desktop_installer:
 
     test('update after an existing install prints Updated', () async {
       final tmp = Directory.systemTemp.createTempSync('runner_update_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       final projectDir = Directory('${tmp.path}/project')..createSync();
       File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
 name: update_app
@@ -507,7 +522,7 @@ flutter_desktop_installer:
 
     test('rename-then-uninstall uses the recorded launcher name', () async {
       final tmp = Directory.systemTemp.createTempSync('runner_rename_un_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       final projectDir = Directory('${tmp.path}/project')..createSync();
       File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
 name: rename_app
@@ -579,7 +594,7 @@ flutter_desktop_installer:
     test('macOS host: builds the macos target and installs the .app bundle',
         () async {
       final tmp = Directory.systemTemp.createTempSync('runner_macos_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       final projectDir = Directory('${tmp.path}/project')..createSync();
       File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
 name: mac_app
@@ -652,7 +667,7 @@ flutter_desktop_installer:
         'Windows host: builds the windows target, installs the bundle and shortcut',
         () async {
       final tmp = Directory.systemTemp.createTempSync('runner_windows_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       final projectDir = Directory('${tmp.path}/project')..createSync();
       File('${projectDir.path}/pubspec.yaml').writeAsStringSync('''
 name: win_app
@@ -745,7 +760,7 @@ flutter_desktop_installer:
       // kind must pass the gate instead: `info` exits 0 without the
       // "unsupported platform" message.
       final tmp = Directory.systemTemp.createTempSync('runner_gate_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       final projectDir = Directory(p.join(tmp.path, 'project'))..createSync();
       File(p.join(projectDir.path, 'pubspec.yaml')).writeAsStringSync('''
 name: gate_app
@@ -774,7 +789,7 @@ flutter:
 
     test('list prints installed apps as name: dest and exits 0', () async {
       final tmp = Directory.systemTemp.createTempSync('runner_list_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       final registry = AppRegistry(Directory(p.join(tmp.path, 'registry')));
       await registry.upsert(const InstalledApp(
         appName: 'zebra',
@@ -803,7 +818,7 @@ flutter:
     test('list prints "No apps installed." and exits 0 when registry is empty',
         () async {
       final tmp = Directory.systemTemp.createTempSync('runner_list_empty_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       final out = StringBuffer();
       final err = StringBuffer();
       final runner = CliRunner(
@@ -819,7 +834,7 @@ flutter:
     test('list with a corrupt registry degrades to empty and exits 0',
         () async {
       final tmp = Directory.systemTemp.createTempSync('runner_list_bad_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       // A registry that is a file (not a directory) cannot be read; the
       // tolerant AppRegistry.load() returns {} so list degrades to empty.
       File(p.join(tmp.path, 'registry')).writeAsStringSync('i am a file');
@@ -837,7 +852,7 @@ flutter:
     test('list works without a Flutter project and on every supported kind',
         () async {
       final tmp = Directory.systemTemp.createTempSync('runner_list_gate_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       for (final kind in PlatformKind.values) {
         final registryDir = Directory(p.join(tmp.path, 'reg_${kind.name}'));
         await AppRegistry(registryDir).upsert(const InstalledApp(
@@ -862,7 +877,7 @@ flutter:
     test('export writes to a custom -o output path with the mode flag',
         () async {
       final tmp = Directory.systemTemp.createTempSync('runner_export_o_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       final projectDir = Directory(p.join(tmp.path, 'project'))..createSync();
       File(p.join(projectDir.path, 'pubspec.yaml')).writeAsStringSync('''
 name: export_app
@@ -911,7 +926,7 @@ flutter:
     test('export default output path is <project>/dist/<app>-<platform>',
         () async {
       final tmp = Directory.systemTemp.createTempSync('runner_export_def_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       final projectDir = Directory(p.join(tmp.path, 'project'))..createSync();
       File(p.join(projectDir.path, 'pubspec.yaml')).writeAsStringSync('''
 name: export_app
@@ -963,7 +978,7 @@ flutter:
 
     test('export with a failing build returns 70', () async {
       final tmp = Directory.systemTemp.createTempSync('runner_export_fail_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       final projectDir = Directory(p.join(tmp.path, 'project'))..createSync();
       File(p.join(projectDir.path, 'pubspec.yaml')).writeAsStringSync('''
 name: export_app
@@ -998,7 +1013,7 @@ flutter:
     test('no-subcommand run with a payload trailer installs and returns 0',
         () async {
       final tmp = Directory.systemTemp.createTempSync('runner_trailer_ok_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       final exeFile = File(p.join(tmp.path, 'fake_exe'));
       exeFile.writeAsBytesSync([1, 2, 3]);
       final bundle = Directory(p.join(tmp.path, 'bundle'))..createSync();
@@ -1041,7 +1056,7 @@ flutter:
         () async {
       final tmp =
           Directory.systemTemp.createTempSync('runner_trailer_mismatch_');
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => _deleteTemp(tmp));
       final exeFile = File(p.join(tmp.path, 'fake_exe'));
       exeFile.writeAsBytesSync([1, 2, 3]);
       final bundle = Directory(p.join(tmp.path, 'bundle'))..createSync();
