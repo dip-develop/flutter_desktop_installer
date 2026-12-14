@@ -7,9 +7,13 @@ on:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: dart-lang/setup-dart@v1
+      - name: Guard missing credential
+        shell: bash
+        run: : "${PUB_CREDENTIALS:?PUB_CREDENTIALS secret is not configured; add it in repo settings}"
       - run: dart pub publish --force
         env:
           PUB_CREDENTIALS: ${{ secrets.PUB_CREDENTIALS }}
