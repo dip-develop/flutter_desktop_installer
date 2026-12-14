@@ -87,12 +87,12 @@ void main() {
         stderr: StringBuffer(),
         processRunner: okRunner,
         hostPlatform: PlatformKind.linux,
-        latestVersionFetcher: () async => '0.5.0',
+        latestVersionFetcher: () async => '0.6.0',
       );
       expect(await runner.run(['doctor']), 0);
       expect(out.toString(),
           contains('A new version of flutter_desktop_installer'));
-      expect(out.toString(), contains('0.5.0'));
+      expect(out.toString(), contains('0.6.0'));
     });
 
     test('install/uninstall happy path with injected runner + installer',

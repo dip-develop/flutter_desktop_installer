@@ -195,10 +195,10 @@ void main() {
     test('newer version sets updateHint but keeps exitCode 0', () async {
       final report = await Doctor(
         runner: okRunner,
-        latestVersionFetcher: () async => '0.5.0',
+        latestVersionFetcher: () async => '0.6.0',
       ).run(platform: PlatformKind.linux);
       expect(report.updateHint, isNotNull);
-      expect(report.updateHint, contains('0.5.0'));
+      expect(report.updateHint, contains('0.6.0'));
       // The hint is informational only: prerequisites still pass.
       expect(report.passed, true);
       expect(report.exitCode, 0);
@@ -215,7 +215,7 @@ void main() {
 
       final report = await Doctor(
         runner: absent,
-        latestVersionFetcher: () async => '0.5.0',
+        latestVersionFetcher: () async => '0.6.0',
       ).run(platform: PlatformKind.linux);
       expect(report.updateHint, isNotNull);
       // A prerequisite failure still fails the doctor, hint notwithstanding.
