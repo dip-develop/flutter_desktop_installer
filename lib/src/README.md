@@ -1,6 +1,7 @@
 # lib/src map
 
-- `cli/runner.dart` — CliRunner (package:args), platform-gated subcommands (doctor/info/install/update/uninstall/export; Linux, macOS and Windows wired, unrecognized hosts exit 69 printing `unsupported platform`), exit codes. Injectable `ProcessRunner`, installer factory and host platform for tests. The install/update path emits build phase + progress messages.
+- `cli/runner.dart` — CliRunner (package:args), platform-gated subcommands (doctor/info/install/update/uninstall/list/export; Linux, macOS and Windows wired, unrecognized hosts exit 69 printing `unsupported platform`), exit codes. Injectable `ProcessRunner`, installer factory and host platform for tests. The install/update path emits build phase + progress messages.
+- `registry/app_registry.dart` — per-user JSON store of installed apps keyed by app name; `list` reads it, `install`/`uninstall` write it.
 - `cli/progress.dart` — heartbeat helper that prints periodic "still building" lines while `flutter build` runs (Stopwatch-based elapsed).
 - `config/schema.dart` — `flutter_desktop_installer:` pubspec config model (legacy `flutter_install:` key still accepted); `resolveDest` with platform-aware defaults.
 - `discovery/project.dart` — walk up to find Flutter project; exposes `appName` (display) and `binaryName` (pubspec `name:`).
