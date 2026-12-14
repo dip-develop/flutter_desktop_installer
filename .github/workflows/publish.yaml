@@ -1,15 +1,50 @@
-name: Publish
+name: Publish to pub.dev
 
 on:
   push:
-    tags: ['v*']
+    tags:
+      # Must match the tag pattern configured on pub.dev ('v{{version}}').
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to tag and publish, e.g. 0.5.1 (defaults to the pubspec version)'
+        required: false
+        type: string
 
 jobs:
+  # Official reusable OIDC publish workflow (no PUB_CREDENTIALS secret needed).
+  # Runs only on tag pushes — pub.dev rejects non-tag-triggered publishes.
   publish:
+    if: github.event_name == 'push'
+    permissions:
+      id-token: write # Required for authentication using OIDC
+    uses: dart-lang/setup-dart/.github/workflows/publish.yml@v1
+
+  # Manual "Run workflow" path: resolves the version (input or pubspec), creates
+  # the v<version> tag and pushes it, which then triggers the publish job above.
+  tag-and-publish-on-dispatch:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
-      - uses: dart-lang/setup-dart@v1
-      - run: dart pub publish --force
-        env:
-          PUB_CREDENTIALS: ${{ secrets.PUB_CREDENTIALS }}
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            v=$(sed -n 's/^version: //p' pubspec.yaml)
+            echo "version=$v" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Create and push tag
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          tag="v${{ steps.version.outputs.version }}"
+          git tag "$tag"
+          git push origin "$tag"
